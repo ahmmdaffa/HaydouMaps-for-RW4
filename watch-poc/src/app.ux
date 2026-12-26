@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.info('MapsPoC RW4 created')
+  },
+  onDestroy() {
+    console.info('MapsPoC RW4 destroyed')
+  }
+}
+</script>

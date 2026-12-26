@@ -1,0 +1,400 @@
+<template>
+  <div class="root" style="background-color: {{ bgRoot }};">
+    <!-- Header -->
+    <div class="hdr">
+      <text class="hdr-title" style="color: {{ txtMain }};">MapsPoC v3</text>
+      <div class="hdr-right">
+        <div class="pill-theme" style="background-color: {{ bgThemeBtn }};" onclick="toggleTheme">
+          <text class="pill-txt" style="color: {{ txtThemeBtn }};">{{ isDay ? 'SIANG' : 'MALAM' }}</text>
+        </div>
+        <div class="pill-silent" style="background-color: {{ bgSilent }};">
+          <text class="pill-s-txt" style="color: {{ txtSilent }};">SENYAP</text>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dynamic JPEG Map Rendered From internal://files/ via writeArrayBuffer -->
+    <div class="map-box" style="background-color: {{ bgCard }};">
+      <image class="map-img" src="{{ mapSrc }}" if="{{ mapSrc }}"></image>
+      <text class="ph-txt" style="color: {{ txtSub }};" if="{{ !mapSrc }}">{{ jpgStatus }}</text>
+    </div>
+
+    <!-- Interconnect & Binary JPEG Diagnostic Card -->
+    <div class="diag" style="background-color: {{ bgCard }};">
+      <text class="st-line" style="color: {{ txtMain }};">JPG: {{ jpgStatus }}</text>
+      <text class="st-line" style="color: {{ txtAccent }};">IC : {{ icSummary }}</text>
+      <text class="st-small" style="color: {{ txtSub }};">{{ icKeys }}</text>
+    </div>
+
+    <!-- Buttons -->
+    <div class="btn-row">
+      <div class="btn-left" style="background-color: {{ bgPrimary }};" onclick="runChecks">
+        <text class="btn-w-txt">TES ULANG</text>
+      </div>
+      <div class="btn-right" style="background-color: {{ keepOn ? bgOk : bgSec }};" onclick="toggleAwake">
+        <text class="btn-r-txt" style="color: {{ keepOn ? txtOk : txtMain }};">{{ keepOn ? 'AWAKE: ON' : 'AWAKE: OFF' }}</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import file from '@system.file'
+import brightness from '@system.brightness'
+import { DEMO_JPG_B64 } from '../../demo_map'
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+function b64ToUint8(b64) {
+  const clean = b64.replace(/=+$/, '')
+  const outLen = (clean.length * 3) >> 2
+  const out = new Uint8Array(outLen)
+  let p = 0
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = B64_CHARS.indexOf(clean.charAt(i))
+    const c1 = B64_CHARS.indexOf(clean.charAt(i + 1))
+    const c2 = i + 2 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 2)) : 0
+    const c3 = i + 3 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 3)) : 0
+    const trip = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
+    if (p < outLen) out[p++] = (trip >> 16) & 0xff
+    if (p < outLen) out[p++] = (trip >> 8) & 0xff
+    if (p < outLen) out[p++] = trip & 0xff
+  }
+  return out
+}
+
+function listAllKeys(obj) {
+  if (!obj) return 'null'
+  const seen = {}
+  const keys = []
+  try {
+    let cur = obj
+    let depth = 0
+    while (cur && depth < 3) {
+      const names = Object.getOwnPropertyNames(cur)
+      for (let i = 0; i < names.length; i++) {
+        const k = names[i]
+        if (!seen[k] && k !== 'constructor' && k.indexOf('__') !== 0) {
+          seen[k] = true
+          keys.push(k)
+        }
+      }
+      cur = Object.getPrototypeOf(cur)
+      if (!cur || cur === Object.prototype) break
+      depth++
+    }
+  } catch (e) {
+    return 'kerr'
+  }
+  return keys.length ? keys.join(',') : 'empty'
+}
+
+export default {
+  private: {
+    isDay: false,
+    keepOn: false,
+    bgRoot: '#080c12',
+    bgCard: '#111824',
+    bgThemeBtn: '#16263b',
+    txtThemeBtn: '#38bdf8',
+    bgSilent: '#112b1f',
+    txtSilent: '#4ade80',
+    bgPrimary: '#0284c7',
+    bgOk: '#113826',
+    txtOk: '#4ade80',
+    bgSec: '#1e293b',
+    txtMain: '#f8fafc',
+    txtAccent: '#38bdf8',
+    txtSub: '#94a3b8',
+    mapSrc: '',
+    jpgStatus: 'Menulis JPEG...',
+    icSummary: 'Memeriksa...',
+    icKeys: '...',
+    conn: null,
+    slot: 0
+  },
+
+  onInit() {},
+
+  onShow() {
+    this.applyKeepScreenOn(true)
+    const self = this
+    setTimeout(function() {
+      self.runChecks()
+    }, 150)
+  },
+
+  onHide() {
+    this.applyKeepScreenOn(false)
+  },
+
+  onDestroy() {
+    this.applyKeepScreenOn(false)
+  },
+
+  applyThemeColors() {
+    if (this.isDay) {
+      this.bgRoot = '#eef3f8'
+      this.bgCard = '#ffffff'
+      this.bgThemeBtn = '#0f4c81'
+      this.txtThemeBtn = '#ffffff'
+      this.bgSilent = '#dcfce7'
+      this.txtSilent = '#166534'
+      this.bgPrimary = '#0f4c81'
+      this.bgOk = '#15803d'
+      this.txtOk = '#ffffff'
+      this.bgSec = '#cbd5e1'
+      this.txtMain = '#0f172a'
+      this.txtAccent = '#1d4ed8'
+      this.txtSub = '#475569'
+    } else {
+      this.bgRoot = '#080c12'
+      this.bgCard = '#111824'
+      this.bgThemeBtn = '#16263b'
+      this.txtThemeBtn = '#38bdf8'
+      this.bgSilent = '#112b1f'
+      this.txtSilent = '#4ade80'
+      this.bgPrimary = '#0284c7'
+      this.bgOk = '#113826'
+      this.txtOk = '#4ade80'
+      this.bgSec = '#1e293b'
+      this.txtMain = '#f8fafc'
+      this.txtAccent = '#38bdf8'
+      this.txtSub = '#94a3b8'
+    }
+  },
+
+  toggleTheme() {
+    this.isDay = !this.isDay
+    this.applyThemeColors()
+  },
+
+  applyKeepScreenOn(enable) {
+    const self = this
+    try {
+      brightness.setKeepScreenOn({
+        keepScreenOn: !!enable,
+        success: function() {
+          self.keepOn = !!enable
+        },
+        fail: function() {}
+      })
+    } catch (e) {}
+  },
+
+  toggleAwake() {
+    this.applyKeepScreenOn(!this.keepOn)
+  },
+
+  runChecks() {
+    this.probeInterconnect()
+    this.testBinaryJpeg()
+  },
+
+  probeInterconnect() {
+    const self = this
+    try {
+      const modKeys = listAllKeys(interconnect)
+      if (!interconnect || typeof interconnect.instance !== 'function') {
+        this.icSummary = 'NO instance()'
+        this.icKeys = 'M:' + modKeys
+        return
+      }
+      if (!this.conn) {
+        this.conn = interconnect.instance()
+      }
+      const instKeys = listAllKeys(this.conn)
+      const hasSend = this.conn && typeof this.conn.send === 'function'
+      const hasDiag = this.conn && typeof this.conn.diagnosis === 'function'
+      const hasReady = this.conn && typeof this.conn.getReadyState === 'function'
+
+      this.icSummary = 'OK S:' + (hasSend ? '1' : '0') + ' D:' + (hasDiag ? '1' : '0') + ' R:' + (hasReady ? '1' : '0')
+      this.icKeys = 'K:' + instKeys
+
+      if (this.conn) {
+        this.conn.onmessage = function(data) {
+          const txt = data && data.data ? String(data.data) : String(data)
+          self.icSummary = 'MSG:' + txt.slice(0, 18)
+        }
+        if (hasDiag) {
+          this.conn.diagnosis({
+            success: function(res) {
+              self.icSummary = 'DIAG OK:' + (res && res.status ? res.status : 'ok')
+            },
+            fail: function(data, code) {
+              self.icSummary = 'OK S:' + (hasSend ? '1' : '0') + ' DF:' + code
+            }
+          })
+        }
+      }
+    } catch (e) {
+      this.icSummary = 'ERR:' + (e && e.message ? String(e.message).slice(0, 18) : 'throw')
+      this.icKeys = 'M:' + listAllKeys(interconnect)
+    }
+  },
+
+  testBinaryJpeg() {
+    const self = this
+    try {
+      const bytes = b64ToUint8(DEMO_JPG_B64)
+      this.slot = (this.slot + 1) % 2
+      const uri = 'internal://files/poc_map_' + this.slot + '.jpg'
+      file.writeArrayBuffer({
+        uri: uri,
+        buffer: bytes,
+        position: 0,
+        success: function() {
+          self.mapSrc = uri
+          self.jpgStatus = 'OK (' + bytes.length + 'B)'
+        },
+        fail: function(data, code) {
+          self.jpgStatus = 'WR ERR ' + code
+        }
+      })
+    } catch (e) {
+      this.jpgStatus = 'DEC ERR'
+    }
+  }
+}
+</script>
+
+<style>
+.root {
+  width: 390px;
+  height: 450px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 22px;
+}
+
+.hdr {
+  width: 356px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hdr-title {
+  font-size: 22px;
+  font-weight: bold;
+  lines: 1;
+}
+
+.hdr-right {
+  flex-direction: row;
+  align-items: center;
+}
+
+.pill-theme {
+  width: 86px;
+  height: 34px;
+  border-radius: 17px;
+  justify-content: center;
+  align-items: center;
+  margin-right: 6px;
+}
+
+.pill-txt {
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.pill-silent {
+  width: 80px;
+  height: 34px;
+  border-radius: 17px;
+  justify-content: center;
+  align-items: center;
+}
+
+.pill-s-txt {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.map-box {
+  width: 356px;
+  height: 168px;
+  border-radius: 20px;
+  margin-top: 8px;
+  justify-content: center;
+  align-items: center;
+}
+
+.map-img {
+  width: 356px;
+  height: 168px;
+  border-radius: 20px;
+}
+
+.ph-txt {
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.diag {
+  width: 356px;
+  height: 112px;
+  border-radius: 16px;
+  margin-top: 8px;
+  padding-left: 14px;
+  padding-right: 14px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.st-line {
+  font-size: 18px;
+  font-weight: bold;
+  margin-bottom: 4px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.st-small {
+  font-size: 14px;
+  font-weight: bold;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+.btn-row {
+  width: 356px;
+  height: 52px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.btn-left {
+  width: 172px;
+  height: 48px;
+  border-radius: 16px;
+  justify-content: center;
+  align-items: center;
+}
+
+.btn-right {
+  width: 172px;
+  height: 48px;
+  border-radius: 16px;
+  justify-content: center;
+  align-items: center;
+}
+
+.btn-w-txt {
+  font-size: 18px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.btn-r-txt {
+  font-size: 17px;
+  font-weight: bold;
+}
+</style>

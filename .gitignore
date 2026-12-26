@@ -1,0 +1,20 @@
+# Node / Xiaomi Vela build outputs
+node_modules/
+**/node_modules/
+**/build/
+**/dist/
+.temp_*/
+npm-debug.log*
+
+# Android / Java build outputs & signing secrets
+*.apk
+*.keystore
+*.jks
+local.properties
+
+# Local secrets & logs (NEVER commit auth keys or tokens!)
+.env
+*.log
+*.token
+.DS_Store
+Thumbs.db
