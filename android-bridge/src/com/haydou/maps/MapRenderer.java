@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.LruCache;
@@ -19,6 +20,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,16 +30,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Free geocoding (Nominatim), road routing (OSRM), and dual-theme OpenStreetMap JPEG renderer
- * sized specifically for Redmi Watch 4 (240x136 -> ~5-8 KB JPEG over SPP V1).
+ * Free geocoding (Google Share URL + Photon + Nominatim), OSRM road routing (primary + mirror),
+ * and Heading-Up OpenStreetMap JPEG renderer with vivid Google-blue route polyline for Redmi Watch 4.
  */
 public final class MapRenderer {
     public static final int MAP_W = 240;
     public static final int MAP_H = 136;
     private static final int TILE_SIZE = 256;
-    private static final String UA = "HaydouMaps/1.0 (RedmiWatch4; non-commercial)";
+    private static final String UA = "HaydouMaps/1.0.1 (RedmiWatch4; non-commercial)";
 
-    private static final LruCache<String, Bitmap> TILE_CACHE = new LruCache<>(48);
+    private static final LruCache<String, Bitmap> TILE_CACHE = new LruCache<>(64);
 
     public static final class LatLng {
         public final double lat;
@@ -65,8 +67,8 @@ public final class MapRenderer {
 
     private MapRenderer() {}
 
-    /** Resolve destination from raw coordinates, Google Maps share link, or place name. */
-    public static LatLng resolveDestination(String query, double nearLat, double nearLon) {
+    /** Resolve destination from Google Maps share link, raw coordinates, Photon, or Nominatim. */
+    public static LatLng resolveDestination(String query, double nearLat, double nearLon, boolean hasNear) {
         if (query == null) return null;
         String q = query.trim();
         if (q.isEmpty()) return null;
@@ -74,23 +76,55 @@ public final class MapRenderer {
         LatLng direct = extractCoords(q);
         if (direct != null) return direct;
 
-        // Follow Google Maps short share link if present
+        // Follow Google Maps short share URLs (maps.app.goo.gl / goo.gl/maps)
         String url = extractFirstUrl(q);
         if (url != null) {
-            String resolved = resolveRedirects(url);
+            String resolved = resolveRedirectsAndBody(url);
             LatLng fromUrl = extractCoords(resolved);
             if (fromUrl != null) return fromUrl;
         }
 
-        // Remove URLs & search text via Nominatim
-        String cleaned = q.replaceAll("https?://\\S+", "").trim();
+        // Clean text query for geocoders
+        String cleaned = q.replaceAll("https?://\\S+", "").replace('\n', ' ').trim();
         if (cleaned.isEmpty()) cleaned = q;
+
+        // Geocoder 1: Photon (Komoot) — great for Indonesian malls, cafes, streets, biased near GPS
+        LatLng photon = geocodePhoton(cleaned, nearLat, nearLon, hasNear);
+        if (photon != null) return photon;
+
+        // Geocoder 2: Nominatim (OpenStreetMap)
+        LatLng nom = geocodeNominatim(cleaned, nearLat, nearLon, hasNear);
+        if (nom != null) return nom;
+
+        return null;
+    }
+
+    private static LatLng geocodePhoton(String q, double nearLat, double nearLon, boolean hasNear) {
         try {
-            String encoded = URLEncoder.encode(cleaned, "UTF-8");
-            String viewbox = String.format(Locale.US, "&viewbox=%.4f,%.4f,%.4f,%.4f",
-                    nearLon - 0.5, nearLat + 0.5, nearLon + 0.5, nearLat - 0.5);
-            String api = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q="
-                    + encoded + viewbox;
+            String enc = URLEncoder.encode(q, "UTF-8");
+            String api = "https://photon.komoot.io/api/?limit=1&q=" + enc;
+            if (hasNear) {
+                api += String.format(Locale.US, "&lat=%.5f&lon=%.5f", nearLat, nearLon);
+            }
+            String body = httpGetText(api);
+            if (body == null) return null;
+            JSONArray feats = new JSONObject(body).optJSONArray("features");
+            if (feats != null && feats.length() > 0) {
+                JSONArray coords = feats.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates");
+                return new LatLng(coords.getDouble(1), coords.getDouble(0));
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static LatLng geocodeNominatim(String q, double nearLat, double nearLon, boolean hasNear) {
+        try {
+            String enc = URLEncoder.encode(q, "UTF-8");
+            String api = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=id&q=" + enc;
+            if (hasNear) {
+                api += String.format(Locale.US, "&viewbox=%.4f,%.4f,%.4f,%.4f",
+                        nearLon - 0.35, nearLat + 0.35, nearLon + 0.35, nearLat - 0.35);
+            }
             String body = httpGetText(api);
             if (body != null) {
                 JSONArray arr = new JSONArray(body);
@@ -105,37 +139,81 @@ public final class MapRenderer {
         return null;
     }
 
-    /** Compute road polyline via free public OSRM server. */
+    /** Compute road polyline via OSRM (primary server + official FOSSGIS OSM mirror fallback). */
     public static RouteResult fetchRoute(double startLat, double startLon, double destLat, double destLon, String destName) {
-        try {
-            String url = String.format(Locale.US,
-                    "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
-                    startLon, startLat, destLon, destLat);
-            String body = httpGetText(url);
-            if (body == null) return null;
-            JSONObject root = new JSONObject(body);
-            JSONArray routes = root.optJSONArray("routes");
-            if (routes == null || routes.length() == 0) return null;
-            JSONObject route = routes.getJSONObject(0);
-            double dist = route.optDouble("distance", 0);
-            double dur = route.optDouble("duration", 0);
-            JSONArray coords = route.getJSONObject("geometry").getJSONArray("coordinates");
-            List<LatLng> pts = new ArrayList<>(coords.length());
-            for (int i = 0; i < coords.length(); i++) {
-                JSONArray c = coords.getJSONArray(i);
-                pts.add(new LatLng(c.getDouble(1), c.getDouble(0)));
-            }
-            return new RouteResult(pts, dist, dur, destName);
-        } catch (Throwable ignored) {
-            return null;
+        String[] servers = new String[]{
+                "https://router.project-osrm.org/route/v1/driving/",
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/"
+        };
+        for (String base : servers) {
+            try {
+                String url = String.format(Locale.US,
+                        "%s%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+                        base, startLon, startLat, destLon, destLat);
+                String body = httpGetText(url);
+                if (body == null) continue;
+                JSONObject root = new JSONObject(body);
+                JSONArray routes = root.optJSONArray("routes");
+                if (routes == null || routes.length() == 0) continue;
+                JSONObject route = routes.getJSONObject(0);
+                double dist = route.optDouble("distance", 0);
+                double dur = route.optDouble("duration", 0);
+                JSONArray coords = route.getJSONObject("geometry").getJSONArray("coordinates");
+                List<LatLng> pts = new ArrayList<>(coords.length());
+                for (int i = 0; i < coords.length(); i++) {
+                    JSONArray c = coords.getJSONArray(i);
+                    pts.add(new LatLng(c.getDouble(1), c.getDouble(0)));
+                }
+                if (pts.size() >= 2) {
+                    return new RouteResult(pts, dist, dur, destName);
+                }
+            } catch (Throwable ignored) {}
         }
+        return null;
     }
 
-    /** Render live street map + route polyline + GPS heading dot to lightweight JPEG bytes. */
+    /** Distance in meters between two WGS84 points. */
+    public static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+        double r = 6371000.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    /** Approximate minimum distance from point to route polyline vertices. */
+    public static double minDistanceToRouteMeters(double lat, double lon, List<LatLng> route) {
+        if (route == null || route.isEmpty()) return Double.MAX_VALUE;
+        double best = Double.MAX_VALUE;
+        for (LatLng p : route) {
+            double d = distanceMeters(lat, lon, p.lat, p.lon);
+            if (d < best) best = d;
+        }
+        return best;
+    }
+
+    /** Compute compass bearing (0..360 deg) from point A to point B. */
+    public static float computeBearing(double lat1, double lon1, double lat2, double lon2) {
+        double phi1 = Math.toRadians(lat1);
+        double phi2 = Math.toRadians(lat2);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double y = Math.sin(dLon) * Math.cos(phi2);
+        double x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+        double deg = Math.toDegrees(Math.atan2(y, x));
+        return (float) ((deg + 360.0) % 360.0);
+    }
+
+    /**
+     * Render Heading-Up OpenStreetMap + vivid Google-blue route polyline + GPS chevron to JPEG.
+     * Rotates map by -bearingDeg around the GPS marker when moving, matching Google Maps phone!
+     */
     public static byte[] renderMapJpeg(
             double centerLat,
             double centerLon,
             float bearingDeg,
+            boolean rotateHeadingUp,
             List<LatLng> routePoints,
             LatLng destPoint,
             boolean isDayTheme) {
@@ -148,18 +226,24 @@ public final class MapRenderer {
         double worldSize = TILE_SIZE * (1 << zoom);
         double centerX = lonToWorldX(centerLon, worldSize);
         double centerY = latToWorldY(centerLat, worldSize);
-        double originX = centerX - (MAP_W / 2.0);
-        double originY = centerY - (MAP_H * 0.62); // Put GPS slightly lower so more road ahead is visible!
 
-        int minTx = (int) Math.floor(originX / TILE_SIZE);
-        int maxTx = (int) Math.floor((originX + MAP_W) / TILE_SIZE);
-        int minTy = (int) Math.floor(originY / TILE_SIZE);
-        int maxTy = (int) Math.floor((originY + MAP_H) / TILE_SIZE);
+        // Anchor GPS marker near lower-center so more road ahead is visible
+        float anchorX = MAP_W / 2f;
+        float anchorY = MAP_H * 0.66f;
+        double originX = centerX - anchorX;
+        double originY = centerY - anchorY;
+
+        // Fetch extra padding tiles so rotation by any angle leaves ZERO empty black corners
+        int padPx = rotateHeadingUp ? 130 : 24;
+        int minTx = (int) Math.floor((originX - padPx) / TILE_SIZE);
+        int maxTx = (int) Math.floor((originX + MAP_W + padPx) / TILE_SIZE);
+        int minTy = (int) Math.floor((originY - padPx) / TILE_SIZE);
+        int maxTy = (int) Math.floor((originY + MAP_H + padPx) / TILE_SIZE);
         int maxIdx = (1 << zoom) - 1;
 
         Paint tilePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
         if (!isDayTheme) {
-            // Crisp Google Maps Night Navigation dark color matrix
+            // Crisp dark-mode Google Maps Night Navigation matrix
             ColorMatrix darkCm = new ColorMatrix(new float[]{
                     -0.84f, 0f,     0f,     0f, 224f,
                      0f,   -0.82f,  0f,     0f, 230f,
@@ -167,6 +251,12 @@ public final class MapRenderer {
                      0f,    0f,     0f,     1f,   0f
             });
             tilePaint.setColorFilter(new ColorMatrixColorFilter(darkCm));
+        }
+
+        // Rotate world around (anchorX, anchorY) by -bearingDeg for Heading-Up view
+        canvas.save();
+        if (rotateHeadingUp) {
+            canvas.rotate(-bearingDeg, anchorX, anchorY);
         }
 
         boolean anyTile = false;
@@ -184,16 +274,15 @@ public final class MapRenderer {
             }
         }
 
-        // Clean fallback grid if offline / tile temporarily unavailable
         if (!anyTile) {
             Paint grid = new Paint();
             grid.setColor(isDayTheme ? Color.parseColor("#CBD5E1") : Color.parseColor("#182436"));
             grid.setStrokeWidth(1.5f);
-            for (int x = 24; x < MAP_W; x += 36) canvas.drawLine(x, 0, x, MAP_H, grid);
-            for (int y = 20; y < MAP_H; y += 34) canvas.drawLine(0, y, MAP_W, y, grid);
+            for (int x = -padPx; x < MAP_W + padPx; x += 34) canvas.drawLine(x, -padPx, x, MAP_H + padPx, grid);
+            for (int y = -padPx; y < MAP_H + padPx; y += 34) canvas.drawLine(-padPx, y, MAP_W + padPx, y, grid);
         }
 
-        // Draw route polyline
+        // Draw vivid Google-Maps Blue Route Polyline!
         if (routePoints != null && routePoints.size() >= 2) {
             Path path = new Path();
             boolean first = true;
@@ -208,72 +297,90 @@ public final class MapRenderer {
                 }
             }
 
-            Paint outer = new Paint(Paint.ANTI_ALIAS_FLAG);
-            outer.setStyle(Paint.Style.STROKE);
-            outer.setStrokeCap(Paint.Cap.ROUND);
-            outer.setStrokeJoin(Paint.Join.ROUND);
-            outer.setColor(isDayTheme ? Color.argb(110, 15, 76, 129) : Color.argb(120, 37, 99, 235));
-            outer.setStrokeWidth(12f);
-            canvas.drawPath(path, outer);
+            // Outer navy casing for crisp separation over any road color
+            Paint casing = new Paint(Paint.ANTI_ALIAS_FLAG);
+            casing.setStyle(Paint.Style.STROKE);
+            casing.setStrokeCap(Paint.Cap.ROUND);
+            casing.setStrokeJoin(Paint.Join.ROUND);
+            casing.setColor(Color.parseColor("#1E3A8A"));
+            casing.setStrokeWidth(13f);
+            canvas.drawPath(path, casing);
 
-            Paint core = new Paint(Paint.ANTI_ALIAS_FLAG);
-            core.setStyle(Paint.Style.STROKE);
-            core.setStrokeCap(Paint.Cap.ROUND);
-            core.setStrokeJoin(Paint.Join.ROUND);
-            core.setColor(isDayTheme ? Color.parseColor("#1D4ED8") : Color.parseColor("#22D3EE"));
-            core.setStrokeWidth(6.5f);
-            canvas.drawPath(path, core);
+            // Vivid Google Maps blue core
+            Paint blueCore = new Paint(Paint.ANTI_ALIAS_FLAG);
+            blueCore.setStyle(Paint.Style.STROKE);
+            blueCore.setStrokeCap(Paint.Cap.ROUND);
+            blueCore.setStrokeJoin(Paint.Join.ROUND);
+            blueCore.setColor(Color.parseColor("#3B82F6"));
+            blueCore.setStrokeWidth(8.5f);
+            canvas.drawPath(path, blueCore);
 
-            Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
-            inner.setStyle(Paint.Style.STROKE);
-            inner.setStrokeCap(Paint.Cap.ROUND);
-            inner.setStrokeJoin(Paint.Join.ROUND);
-            inner.setColor(isDayTheme ? Color.parseColor("#60A5FA") : Color.parseColor("#00E676"));
-            inner.setStrokeWidth(2.6f);
-            canvas.drawPath(path, inner);
+            // Bright sky-blue center highlight (ultra legible on AMOLED!)
+            Paint hi = new Paint(Paint.ANTI_ALIAS_FLAG);
+            hi.setStyle(Paint.Style.STROKE);
+            hi.setStrokeCap(Paint.Cap.ROUND);
+            hi.setStrokeJoin(Paint.Join.ROUND);
+            hi.setColor(Color.parseColor("#93C5FD"));
+            hi.setStrokeWidth(3.0f);
+            canvas.drawPath(path, hi);
+        } else if (destPoint != null) {
+            // Dashed blue guide line toward destination while OSRM is still calculating/offline
+            float dx = (float) (lonToWorldX(destPoint.lon, worldSize) - originX);
+            float dy = (float) (latToWorldY(destPoint.lat, worldSize) - originY);
+            Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dash.setStyle(Paint.Style.STROKE);
+            dash.setColor(Color.parseColor("#3B82F6"));
+            dash.setStrokeWidth(6f);
+            dash.setPathEffect(new DashPathEffect(new float[]{12f, 8f}, 0));
+            canvas.drawLine(anchorX, anchorY, dx, dy, dash);
         }
 
         // Draw destination pin
         if (destPoint != null) {
             float dx = (float) (lonToWorldX(destPoint.lon, worldSize) - originX);
             float dy = (float) (latToWorldY(destPoint.lat, worldSize) - originY);
-            if (dx >= -16 && dx <= MAP_W + 16 && dy >= -16 && dy <= MAP_H + 16) {
-                Paint pinBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-                pinBg.setColor(Color.parseColor("#EF4444"));
-                canvas.drawCircle(dx, dy, 8f, pinBg);
-                Paint pinCore = new Paint(Paint.ANTI_ALIAS_FLAG);
-                pinCore.setColor(Color.WHITE);
-                canvas.drawCircle(dx, dy, 3.2f, pinCore);
-            }
+            Paint pinRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pinRing.setColor(Color.WHITE);
+            canvas.drawCircle(dx, dy, 9.5f, pinRing);
+            Paint pinBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pinBg.setColor(Color.parseColor("#EF4444"));
+            canvas.drawCircle(dx, dy, 7.5f, pinBg);
+            Paint pinCore = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pinCore.setColor(Color.WHITE);
+            canvas.drawCircle(dx, dy, 2.8f, pinCore);
         }
 
-        // Draw GPS marker + heading triangle
-        float cx = MAP_W / 2f;
-        float cy = (float) (MAP_H * 0.62);
-
-        Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
-        halo.setColor(isDayTheme ? Color.argb(70, 29, 78, 216) : Color.argb(75, 56, 189, 248));
-        canvas.drawCircle(cx, cy, 16f, halo);
-
-        canvas.save();
-        canvas.rotate(bearingDeg, cx, cy);
-        Path nose = new Path();
-        nose.moveTo(cx, cy - 15f);
-        nose.lineTo(cx - 5.5f, cy - 7f);
-        nose.lineTo(cx + 5.5f, cy - 7f);
-        nose.close();
-        Paint nosePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        nosePaint.setColor(isDayTheme ? Color.parseColor("#0F172A") : Color.parseColor("#00E676"));
-        canvas.drawPath(nose, nosePaint);
         canvas.restore();
 
-        Paint whiteRim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        whiteRim.setColor(Color.WHITE);
-        canvas.drawCircle(cx, cy, 8.5f, whiteRim);
+        // Draw GPS navigation chevron (always points straight UP in Heading-Up mode!)
+        Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        halo.setColor(Color.argb(75, 59, 130, 246));
+        canvas.drawCircle(anchorX, anchorY, 17f, halo);
 
-        Paint gpsDot = new Paint(Paint.ANTI_ALIAS_FLAG);
-        gpsDot.setColor(Color.parseColor("#2563EB"));
-        canvas.drawCircle(cx, cy, 6f, gpsDot);
+        canvas.save();
+        if (!rotateHeadingUp) {
+            canvas.rotate(bearingDeg, anchorX, anchorY);
+        }
+        Path chevBorder = new Path();
+        chevBorder.moveTo(anchorX, anchorY - 14f);
+        chevBorder.lineTo(anchorX + 11f, anchorY + 10f);
+        chevBorder.lineTo(anchorX, anchorY + 5f);
+        chevBorder.lineTo(anchorX - 11f, anchorY + 10f);
+        chevBorder.close();
+        Paint wb = new Paint(Paint.ANTI_ALIAS_FLAG);
+        wb.setColor(Color.WHITE);
+        canvas.drawPath(chevBorder, wb);
+
+        Path chevCore = new Path();
+        chevCore.moveTo(anchorX, anchorY - 10.5f);
+        chevCore.lineTo(anchorX + 7.8f, anchorY + 7.2f);
+        chevCore.lineTo(anchorX, anchorY + 3.2f);
+        chevCore.lineTo(anchorX - 7.8f, anchorY + 7.2f);
+        chevCore.close();
+        Paint cb = new Paint(Paint.ANTI_ALIAS_FLAG);
+        cb.setColor(Color.parseColor("#2563EB"));
+        canvas.drawPath(chevCore, cb);
+        canvas.restore();
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         bmp.compress(Bitmap.CompressFormat.JPEG, 58, baos);
@@ -342,34 +449,62 @@ public final class MapRenderer {
         return text.substring(idx, end);
     }
 
-    private static String resolveRedirects(String urlStr) {
+    private static String resolveRedirectsAndBody(String urlStr) {
         String cur = urlStr;
+        StringBuilder collected = new StringBuilder(urlStr);
         try {
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 6; i++) {
                 HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
                 c.setInstanceFollowRedirects(false);
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(5000);
-                c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
                 int code = c.getResponseCode();
                 String loc = c.getHeaderField("Location");
-                c.disconnect();
                 if (code >= 300 && code < 400 && loc != null && !loc.isEmpty()) {
+                    c.disconnect();
                     cur = loc;
+                    collected.append(" ").append(loc);
+                    if (extractCoords(loc) != null) return loc;
                 } else {
+                    // Read small portion of HTML body in case Google embeds pin coordinates there
+                    try {
+                        InputStream is = c.getInputStream();
+                        byte[] buf = new byte[16384];
+                        int n = is.read(buf);
+                        is.close();
+                        if (n > 0) collected.append(" ").append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                    } catch (Throwable ignored) {}
+                    c.disconnect();
                     break;
                 }
             }
         } catch (Throwable ignored) {}
-        return cur;
+        return collected.toString();
     }
 
-    private static LatLng extractCoords(String text) {
-        if (text == null) return null;
-        Matcher m = Pattern.compile("(-?\\d{1,2}\\.\\d{4,}),\\s*(-?\\d{1,3}\\.\\d{4,})").matcher(text);
+    private static LatLng extractCoords(String raw) {
+        if (raw == null) return null;
+        String text = raw;
+        try { text = URLDecoder.decode(raw, "UTF-8"); } catch (Throwable ignored) {}
+
+        // Priority 1: Google Maps exact pin !3d<lat>!4d<lon>
+        Matcher pin = Pattern.compile("!3d(-?\\d{1,2}\\.\\d{4,})!4d(-?\\d{1,3}\\.\\d{4,})").matcher(text);
+        if (pin.find()) {
+            try {
+                return new LatLng(Double.parseDouble(pin.group(1)), Double.parseDouble(pin.group(2)));
+            } catch (Throwable ignored) {}
+        }
+
+        // Priority 2: @lat,lon or standard lat,lon
+        Matcher m = Pattern.compile("(-?\\d{1,2}\\.\\d{4,})\\s*,\\s*(-?\\d{1,3}\\.\\d{4,})").matcher(text);
         if (m.find()) {
             try {
-                return new LatLng(Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)));
+                double lat = Double.parseDouble(m.group(1));
+                double lon = Double.parseDouble(m.group(2));
+                if (Math.abs(lat) <= 90.0 && Math.abs(lon) <= 180.0) {
+                    return new LatLng(lat, lon);
+                }
             } catch (Throwable ignored) {}
         }
         return null;

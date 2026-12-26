@@ -8,7 +8,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** Shared navigation, route, theme, and Bluetooth connection state across services and UI. */
+/** Shared navigation, route, GPS, theme, and Bluetooth connection state. */
 public final class NavState {
     private static final String PREFS = "haydou_maps_prefs";
     private static final String KEY_MAC = "watch_mac";
@@ -32,14 +32,18 @@ public final class NavState {
     public static volatile String distance = "HaydouMaps";
     public static volatile String instruction = "Buka Google Maps atau tekan Demo";
     public static volatile String eta = "";
+    public static volatile String arrowDebug = "";
     public static volatile long navSeq = 0;
 
-    // Live GPS & OSRM route
-    public static volatile double gpsLat = -6.2088;
-    public static volatile double gpsLon = 106.8456;
+    // Live GPS (only considered valid when hasGpsFix == true)
+    public static volatile double gpsLat = 0.0;
+    public static volatile double gpsLon = 0.0;
     public static volatile float gpsBearing = 0f;
+    public static volatile boolean hasBearing = false;
     public static volatile boolean hasGpsFix = false;
+    public static volatile long gpsTimeMs = 0;
 
+    // Active OSRM route
     public static volatile List<MapRenderer.LatLng> routePoints = null;
     public static volatile MapRenderer.LatLng destPoint = null;
     public static volatile String destLabel = "";
@@ -62,15 +66,13 @@ public final class NavState {
     public static synchronized void addLog(String msg) {
         String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         LOGS.addFirst("[" + ts + "] " + msg);
-        while (LOGS.size() > 30) LOGS.removeLast();
+        while (LOGS.size() > 35) LOGS.removeLast();
         notifyUi();
     }
 
     public static synchronized String getLogsText() {
         StringBuilder sb = new StringBuilder();
-        for (String line : LOGS) {
-            sb.append(line).append('\n');
-        }
+        for (String line : LOGS) sb.append(line).append('\n');
         return sb.toString();
     }
 
