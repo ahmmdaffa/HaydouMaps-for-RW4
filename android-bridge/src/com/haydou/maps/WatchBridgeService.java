@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -33,7 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Foreground service maintaining direct Classic Bluetooth SPP V1 link to Redmi Watch 4,
- * streaming Google Maps turn-by-turn text + live rendered OSM JPEG maps over @system.interconnect.
+ * fused/passive GPS tracking (aligned with Google Maps), auto-rerouting OSRM blue polyline,
+ * and Heading-Up OSM JPEG streaming over @system.interconnect.
  */
 public class WatchBridgeService extends Service implements LocationListener {
     public static final String ACTION_START = "com.haydou.maps.START";
@@ -44,6 +46,7 @@ public class WatchBridgeService extends Service implements LocationListener {
     public static final String ACTION_START_DEMO = "com.haydou.maps.START_DEMO";
     public static final String ACTION_START_ROUTE = "com.haydou.maps.START_ROUTE";
     public static final String EXTRA_DEST = "extra_dest";
+    public static final String EXTRA_LAUNCH_GMAPS = "extra_launch_gmaps";
 
     private static final String CHANNEL_ID = "haydou_maps_bridge";
     private static final int NOTIF_ID = 4401;
@@ -62,7 +65,12 @@ public class WatchBridgeService extends Service implements LocationListener {
     private volatile long lastMapSentAt = 0;
     private volatile double lastMapLat = 0;
     private volatile double lastMapLon = 0;
+    private volatile float lastMapBearing = -999f;
     private volatile long lastRenderedMapVer = -1;
+    private volatile double prevBearingLat = 0;
+    private volatile double prevBearingLon = 0;
+    private volatile boolean hasPrevBearingPt = false;
+    private volatile long lastRerouteAt = 0;
 
     private LocationManager locationManager;
     private PowerManager.WakeLock wakeLock;
@@ -107,6 +115,7 @@ public class WatchBridgeService extends Service implements LocationListener {
         if (ACTION_PUSH_NAV.equals(action)) {
             demoActive = false;
             btWorker.execute(this::sendCurrentNavSafe);
+            refreshBestLastKnownLocation();
             scheduleMapRender(false);
         } else if (ACTION_PUSH_CLEAR.equals(action)) {
             demoActive = false;
@@ -118,8 +127,9 @@ public class WatchBridgeService extends Service implements LocationListener {
             startDemoSequence();
         } else if (ACTION_START_ROUTE.equals(action)) {
             String dest = intent.getStringExtra(EXTRA_DEST);
+            boolean launchGmaps = intent.getBooleanExtra(EXTRA_LAUNCH_GMAPS, false);
             if (dest != null && !dest.trim().isEmpty()) {
-                startDestinationRoute(dest.trim());
+                startDestinationRoute(dest.trim(), launchGmaps);
             }
         }
 
@@ -134,8 +144,9 @@ public class WatchBridgeService extends Service implements LocationListener {
                         connectAndAuth();
                     }
                     if (session != null && session.isAlive() && (NavState.isLive || NavState.isDemo)) {
+                        if (!demoActive) refreshBestLastKnownLocation();
                         long now = System.currentTimeMillis();
-                        if (now - lastMapSentAt > 3800) {
+                        if (now - lastMapSentAt > 3500) {
                             scheduleMapRender(false);
                         }
                     }
@@ -225,7 +236,6 @@ public class WatchBridgeService extends Service implements LocationListener {
         updateNotification("Terhubung ke Redmi Watch 4 (Siap)");
         NavState.notifyUi();
 
-        // Sync initial state right after launching
         Thread.sleep(350);
         sendCurrentNavSafe();
         if (NavState.isLive || NavState.isDemo) {
@@ -279,21 +289,55 @@ public class WatchBridgeService extends Service implements LocationListener {
             WatchSession.AppRef app = watchApp;
             if (sess == null || app == null || !sess.isAlive()) return;
 
-            long now = System.currentTimeMillis();
+            if (!NavState.isDemo && !NavState.hasGpsFix) {
+                refreshBestLastKnownLocation();
+                if (!NavState.hasGpsFix) {
+                    NavState.addLog("Menunggu kunci lokasi GPS HP...");
+                    return;
+                }
+            }
+
             double lat = NavState.gpsLat;
             double lon = NavState.gpsLon;
-            boolean moved = Math.abs(lat - lastMapLat) > 0.00008 || Math.abs(lon - lastMapLon) > 0.00008;
-            boolean verChanged = (lastRenderedMapVer != NavState.mapVersion);
-            if (!force && !moved && !verChanged && (now - lastMapSentAt) < 8000) return;
+            float bearing = NavState.gpsBearing;
+            long now = System.currentTimeMillis();
 
+            // Auto-compute or auto-reroute OSRM blue polyline if destination is known
+            if (!NavState.isDemo && NavState.destPoint != null && NavState.hasGpsFix) {
+                boolean needRoute = (NavState.routePoints == null || NavState.routePoints.size() < 2);
+                boolean drifted = !needRoute
+                        && MapRenderer.minDistanceToRouteMeters(lat, lon, NavState.routePoints) > 120.0;
+                if ((needRoute || drifted) && (now - lastRerouteAt) > 15000L) {
+                    lastRerouteAt = now;
+                    MapRenderer.RouteResult rr = MapRenderer.fetchRoute(
+                            lat, lon, NavState.destPoint.lat, NavState.destPoint.lon, NavState.destLabel);
+                    if (rr != null && rr.points.size() >= 2) {
+                        NavState.routePoints = rr.points;
+                        NavState.mapVersion++;
+                        NavState.addLog("Garis biru OSRM diperbarui (" + rr.points.size() + " titik)");
+                    }
+                }
+            }
+
+            double movedMeters = MapRenderer.distanceMeters(lat, lon, lastMapLat, lastMapLon);
+            float bearingDiff = Math.abs(bearing - lastMapBearing);
+            if (bearingDiff > 180f) bearingDiff = 360f - bearingDiff;
+            boolean verChanged = (lastRenderedMapVer != NavState.mapVersion);
+
+            if (!force && !verChanged && movedMeters < 8.0 && bearingDiff < 18f && (now - lastMapSentAt) < 9000L) {
+                return;
+            }
+
+            boolean rotateHeadingUp = NavState.hasBearing || NavState.isDemo;
             byte[] jpeg = MapRenderer.renderMapJpeg(
-                    lat, lon, NavState.gpsBearing,
+                    lat, lon, bearing, rotateHeadingUp,
                     NavState.routePoints, NavState.destPoint, NavState.isDayTheme);
             if (jpeg == null || jpeg.length < 100) return;
 
             lastMapSentAt = System.currentTimeMillis();
             lastMapLat = lat;
             lastMapLon = lon;
+            lastMapBearing = bearing;
             lastRenderedMapVer = NavState.mapVersion;
 
             String b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP);
@@ -311,10 +355,12 @@ public class WatchBridgeService extends Service implements LocationListener {
                         int en = Math.min(b64.length(), st + CHUNK_B64_SIZE);
                         String chunk = b64.substring(st, en);
                         s.sendAppMessage(a, "{\"t\":\"mc\",\"id\":" + id + ",\"i\":" + i + ",\"b\":\"" + chunk + "\"}");
-                        Thread.sleep(22);
+                        Thread.sleep(20);
                     }
                     s.sendAppMessage(a, "{\"t\":\"me\",\"id\":" + id + "}");
-                    NavState.addLog(String.format(Locale.US, "Peta terkirim (%.1f KB, %d paket)", jpeg.length / 1024f, total));
+                    NavState.addLog(String.format(Locale.US, "Peta %.1f KB (%d pkt) | Rute:%s",
+                            jpeg.length / 1024f, total,
+                            (NavState.routePoints != null ? NavState.routePoints.size() + "pt" : "kosong")));
                 } catch (Throwable t) {
                     NavState.addLog("Gagal kirim peta: " + t.getMessage());
                 }
@@ -322,37 +368,72 @@ public class WatchBridgeService extends Service implements LocationListener {
         });
     }
 
-    private void startDestinationRoute(String query) {
+    private void startDestinationRoute(String query, boolean launchGoogleMaps) {
         demoActive = false;
         mapWorker.execute(() -> {
-            NavState.addLog("Mencari tujuan: " + query);
-            MapRenderer.LatLng dest = MapRenderer.resolveDestination(query, NavState.gpsLat, NavState.gpsLon);
+            // Wait briefly for a real GPS fix before calculating route so start point is accurate!
+            for (int i = 0; i < 7 && !NavState.hasGpsFix; i++) {
+                refreshBestLastKnownLocation();
+                if (NavState.hasGpsFix) break;
+                try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
+            }
+
+            NavState.addLog("Mencari koordinat tujuan: " + query);
+            MapRenderer.LatLng dest = MapRenderer.resolveDestination(
+                    query, NavState.gpsLat, NavState.gpsLon, NavState.hasGpsFix);
             if (dest == null) {
-                NavState.addLog("Tujuan tidak ditemukan: " + query);
+                NavState.addLog("Gagal menemukan koordinat untuk: " + query);
+                if (launchGoogleMaps) openGoogleMapsNav(query);
                 return;
             }
+
             NavState.destPoint = dest;
             NavState.destLabel = query;
-            MapRenderer.RouteResult rr = MapRenderer.fetchRoute(
-                    NavState.gpsLat, NavState.gpsLon, dest.lat, dest.lon, query);
-            if (rr != null && rr.points.size() >= 2) {
-                NavState.routePoints = rr.points;
-                String distStr = rr.distanceMeters >= 1000
-                        ? String.format(Locale.US, "%.1f km", rr.distanceMeters / 1000.0)
-                        : String.format(Locale.US, "%d m", Math.round(rr.distanceMeters));
-                long mins = Math.max(1, Math.round(rr.durationSeconds / 60.0));
-                String etaStr = mins + " mnt \u00b7 " + distStr;
-                NavState.mapVersion++;
-                NavState.updateNav(true, false, "STRAIGHT", distStr, "Menuju " + query, etaStr);
-                NavState.addLog("Rute OSRM siap: " + etaStr + " (" + rr.points.size() + " titik)");
-                btWorker.execute(this::sendCurrentNavSafe);
-                scheduleMapRender(true);
-            } else {
-                NavState.addLog("OSRM gagal menghitung rute, tetap mengirim posisi peta");
-                NavState.mapVersion++;
-                scheduleMapRender(true);
+            NavState.addLog(String.format(Locale.US, "Tujuan ketemu: %.5f, %.5f", dest.lat, dest.lon));
+
+            // Launch Google Maps with the EXACT same lat,lon so phone & watch follow the same destination!
+            if (launchGoogleMaps) {
+                openGoogleMapsNav(String.format(Locale.US, "%.6f,%.6f", dest.lat, dest.lon));
             }
+
+            if (NavState.hasGpsFix) {
+                lastRerouteAt = System.currentTimeMillis();
+                MapRenderer.RouteResult rr = MapRenderer.fetchRoute(
+                        NavState.gpsLat, NavState.gpsLon, dest.lat, dest.lon, query);
+                if (rr != null && rr.points.size() >= 2) {
+                    NavState.routePoints = rr.points;
+                    String distStr = rr.distanceMeters >= 1000
+                            ? String.format(Locale.US, "%.1f km", rr.distanceMeters / 1000.0)
+                            : String.format(Locale.US, "%d m", Math.round(rr.distanceMeters));
+                    long mins = Math.max(1, Math.round(rr.durationSeconds / 60.0));
+                    String etaStr = mins + " mnt \u00b7 " + distStr;
+                    NavState.mapVersion++;
+                    NavState.updateNav(true, false, NavState.direction.equals("IDLE") ? "STRAIGHT" : NavState.direction,
+                            distStr, "Menuju " + query, etaStr);
+                    NavState.addLog("Garis biru OSRM siap: " + etaStr + " (" + rr.points.size() + " titik)");
+                    btWorker.execute(this::sendCurrentNavSafe);
+                    scheduleMapRender(true);
+                    return;
+                } else {
+                    NavState.addLog("OSRM sibuk, menampilkan garis panduan & coba ulang otomatis...");
+                }
+            } else {
+                NavState.addLog("GPS HP belum terkunci; garis biru akan otomatis dibuat saat GPS aktif");
+            }
+
+            NavState.mapVersion++;
+            scheduleMapRender(true);
         });
+    }
+
+    private void openGoogleMapsNav(String target) {
+        try {
+            Uri uri = Uri.parse("google.navigation:q=" + Uri.encode(target));
+            Intent mapIntent = new Intent(Intent.ACTION_VIEW, uri);
+            mapIntent.setPackage("com.google.android.apps.maps");
+            mapIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(mapIntent);
+        } catch (Throwable ignored) {}
     }
 
     private void startDemoSequence() {
@@ -360,13 +441,13 @@ public class WatchBridgeService extends Service implements LocationListener {
         List<MapRenderer.LatLng> demoRoute = MapRenderer.buildDemoRoute();
         NavState.routePoints = demoRoute;
         NavState.destPoint = demoRoute.get(demoRoute.size() - 1);
-        NavState.addLog("Memulai simulasi DEMO ke Redmi Watch 4...");
+        NavState.addLog("Memulai simulasi DEMO (kiri/kanan/bundaran + garis biru)...");
 
         new Thread(() -> {
             Object[][] steps = new Object[][]{
-                    {"RIGHT", "150 m", "Jl. Jend. Sudirman", "14 mnt \u00b7 4.2 km", -6.2050, 106.8225, 0f},
-                    {"STRAIGHT", "650 m", "Jl. M.H. Thamrin", "11 mnt \u00b7 3.4 km", -6.1980, 106.8229, 8f},
-                    {"ROUNDABOUT", "80 m", "Bundaran HI (Keluar 2)", "9 mnt \u00b7 2.7 km", -6.1950, 106.8230, 35f}
+                    {"LEFT", "150 m", "Belok kiri ke Jl. Sudirman", "14 mnt \u00b7 4.2 km", -6.2050, 106.8225, 0f},
+                    {"RIGHT", "300 m", "Belok kanan ke Jl. Thamrin", "11 mnt \u00b7 3.4 km", -6.1980, 106.8229, 10f},
+                    {"ROUNDABOUT", "80 m", "Bundaran HI (Keluar ke-2)", "9 mnt \u00b7 2.7 km", -6.1950, 106.8230, 35f}
             };
             int idx = 0;
             while (running && demoActive) {
@@ -374,6 +455,7 @@ public class WatchBridgeService extends Service implements LocationListener {
                 NavState.gpsLat = (Double) st[4];
                 NavState.gpsLon = (Double) st[5];
                 NavState.gpsBearing = (Float) st[6];
+                NavState.hasBearing = true;
                 NavState.mapVersion++;
                 NavState.updateNav(false, true, (String) st[0], (String) st[1], (String) st[2], (String) st[3]);
                 btWorker.execute(this::sendCurrentNavSafe);
@@ -388,17 +470,40 @@ public class WatchBridgeService extends Service implements LocationListener {
         try {
             locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
             if (locationManager == null) return;
-            Location last = null;
-            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                last = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 4f, this);
+
+            String[] wanted = (Build.VERSION.SDK_INT >= 31)
+                    ? new String[]{"fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}
+                    : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER};
+
+            for (String p : wanted) {
+                try {
+                    if (locationManager.getAllProviders().contains(p)) {
+                        long minMs = LocationManager.PASSIVE_PROVIDER.equals(p) ? 1500L : 2000L;
+                        float minM = LocationManager.PASSIVE_PROVIDER.equals(p) ? 2f : 3f;
+                        locationManager.requestLocationUpdates(p, minMs, minM, this);
+                    }
+                } catch (Throwable ignored) {}
             }
-            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                if (last == null) last = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, this);
-            }
-            if (last != null) onLocationChanged(last);
+            refreshBestLastKnownLocation();
         } catch (SecurityException ignored) {
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshBestLastKnownLocation() {
+        try {
+            if (locationManager == null) return;
+            Location best = null;
+            for (String p : locationManager.getAllProviders()) {
+                try {
+                    Location l = locationManager.getLastKnownLocation(p);
+                    if (l != null && (best == null || l.getTime() > best.getTime())) {
+                        best = l;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (best != null && (!NavState.hasGpsFix || best.getTime() > NavState.gpsTimeMs)) {
+                onLocationChanged(best);
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -411,12 +516,46 @@ public class WatchBridgeService extends Service implements LocationListener {
     @Override
     public void onLocationChanged(Location loc) {
         if (loc == null || demoActive) return;
-        NavState.gpsLat = loc.getLatitude();
-        NavState.gpsLon = loc.getLongitude();
-        if (loc.hasBearing() && loc.getSpeed() > 0.8f) {
-            NavState.gpsBearing = loc.getBearing();
-        }
+        double lat = loc.getLatitude();
+        double lon = loc.getLongitude();
+        if (lat == 0.0 && lon == 0.0) return;
+
+        boolean firstFix = !NavState.hasGpsFix;
+        NavState.gpsLat = lat;
+        NavState.gpsLon = lon;
+        NavState.gpsTimeMs = loc.getTime();
         NavState.hasGpsFix = true;
+
+        if (loc.hasBearing() && (!loc.hasSpeed() || loc.getSpeed() > 0.7f)) {
+            NavState.gpsBearing = loc.getBearing();
+            NavState.hasBearing = true;
+            prevBearingLat = lat;
+            prevBearingLon = lon;
+            hasPrevBearingPt = true;
+        } else if (hasPrevBearingPt) {
+            double moved = MapRenderer.distanceMeters(prevBearingLat, prevBearingLon, lat, lon);
+            if (moved >= 6.0) {
+                NavState.gpsBearing = MapRenderer.computeBearing(prevBearingLat, prevBearingLon, lat, lon);
+                NavState.hasBearing = true;
+                prevBearingLat = lat;
+                prevBearingLon = lon;
+            }
+        } else {
+            prevBearingLat = lat;
+            prevBearingLon = lon;
+            hasPrevBearingPt = true;
+        }
+
+        if (firstFix) {
+            NavState.addLog(String.format(Locale.US, "GPS HP terkunci: %.5f, %.5f", lat, lon));
+            NavState.mapVersion++;
+            scheduleMapRender(true);
+        } else if (NavState.isLive) {
+            double d = MapRenderer.distanceMeters(lat, lon, lastMapLat, lastMapLon);
+            if (d >= 8.0) {
+                scheduleMapRender(false);
+            }
+        }
     }
 
     @Override public void onStatusChanged(String p, int s, Bundle e) {}

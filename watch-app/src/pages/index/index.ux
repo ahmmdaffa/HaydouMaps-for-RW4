@@ -61,6 +61,9 @@
       <!-- Distance -->
       <text class="big-dist" style="color: {{ txtBigMain }};">{{ distanceText }}</text>
 
+      <!-- Maneuver Label -->
+      <text class="big-dir-label" style="color: {{ txtAccent }};">{{ dirLabel }}</text>
+
       <!-- Street / Instruction -->
       <div class="big-instr-box">
         <text class="big-instr" style="color: {{ txtBigInstr }};">{{ instructionText }}</text>
@@ -104,6 +107,20 @@ const ICON_MAP = {
   ROUNDABOUT: '/common/roundabout.png',
   ARRIVE: '/common/arrive.png',
   IDLE: '/common/idle.png'
+}
+
+const DIR_LABEL = {
+  STRAIGHT: 'Lurus',
+  RIGHT: 'Belok Kanan',
+  LEFT: 'Belok Kiri',
+  SLIGHT_RIGHT: 'Serong Kanan',
+  SLIGHT_LEFT: 'Serong Kiri',
+  SHARP_RIGHT: 'Tajam Kanan',
+  SHARP_LEFT: 'Tajam Kiri',
+  UTURN: 'Putar Balik',
+  ROUNDABOUT: 'Bundaran',
+  ARRIVE: 'Tiba di Tujuan',
+  IDLE: 'Siap'
 }
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -155,6 +172,7 @@ export default {
 
     // Navigation display state
     arrowSrc: '/common/idle.png',
+    dirLabel: 'Siap',
     distanceText: 'HaydouMaps',
     instructionText: 'Buka HaydouMaps Bridge di HP',
     etaText: '',
@@ -250,7 +268,7 @@ export default {
     if (this.isDay) {
       this.bgRoot = '#eef3f8'
       this.bgHud = this.isLive ? '#0f4c81' : (this.isDemo ? '#1d4ed8' : '#1e3a5f')
-      this.bgArrowBox = '#facc15'
+      this.bgArrowBox = '#0f4c81'
       this.bgMap = '#dce4ee'
       this.bgEta = '#ffffff'
       this.bgBadge = this.isLive ? '#15803d' : (this.isDemo ? '#0369a1' : '#334155')
@@ -379,6 +397,7 @@ export default {
     this.isDemo = !!msg.demo
     const dir = (msg.dir && ICON_MAP[msg.dir]) ? msg.dir : (this.isLive || this.isDemo ? 'STRAIGHT' : 'IDLE')
     this.arrowSrc = ICON_MAP[dir]
+    this.dirLabel = DIR_LABEL[dir] || 'Lurus'
     this.distanceText = msg.dist ? String(msg.dist) : (this.isLive ? 'Lurus' : 'HaydouMaps')
     this.instructionText = msg.instr ? String(msg.instr) : 'Ikuti jalur peta'
     this.etaText = msg.eta ? String(msg.eta) : ''
@@ -605,31 +624,39 @@ export default {
 }
 
 .big-arrow-box {
-  width: 126px;
-  height: 126px;
-  border-radius: 32px;
-  margin-top: 12px;
+  width: 112px;
+  height: 112px;
+  border-radius: 28px;
+  margin-top: 8px;
   justify-content: center;
   align-items: center;
 }
 
 .big-arrow-img {
-  width: 96px;
-  height: 96px;
+  width: 84px;
+  height: 84px;
 }
 
 .big-dist {
-  font-size: 44px;
+  font-size: 40px;
   font-weight: bold;
-  margin-top: 8px;
+  margin-top: 6px;
+  lines: 1;
+  text-align: center;
+}
+
+.big-dir-label {
+  font-size: 18px;
+  font-weight: bold;
+  margin-top: 2px;
   lines: 1;
   text-align: center;
 }
 
 .big-instr-box {
   width: 324px;
-  height: 60px;
-  margin-top: 4px;
+  height: 52px;
+  margin-top: 2px;
   justify-content: center;
   align-items: center;
   padding-left: 8px;

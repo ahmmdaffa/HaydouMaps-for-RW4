@@ -17,7 +17,6 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -30,6 +29,7 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /** Clean Indonesian control panel for HaydouMaps Bridge (Redmi Watch 4 SPP V1). */
@@ -38,6 +38,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
     private TextView statusPill;
     private TextView permSummary;
+    private TextView navStatusView;
     private Spinner deviceSpinner;
     private EditText authInput;
     private EditText destInput;
@@ -111,7 +112,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         root.addView(hdr);
 
         TextView sub = new TextView(this);
-        sub.setText("Jembatan Bluetooth langsung ke Redmi Watch 4 (tanpa Notify / cloud)");
+        sub.setText("v1.0.1 · Peta Heading-Up + Garis Biru + Deteksi Ikon Panah Google Maps");
         sub.setTextSize(12);
         sub.setTextColor(Color.parseColor("#94A3B8"));
         sub.setPadding(0, dp(4), 0, dp(14));
@@ -198,11 +199,17 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
         // Card 3: Navigation & Demo
         LinearLayout card3 = makeCard();
-        card3.addView(makeSectionTitle("3. Navigasi Peta & Uji Coba"));
-        card3.addView(makeLabel("Tujuan (ketik alamat atau Share dari Google Maps):"));
+        card3.addView(makeSectionTitle("3. Navigasi Peta & Garis Biru"));
+
+        navStatusView = new TextView(this);
+        navStatusView.setTextSize(12);
+        navStatusView.setTextColor(Color.parseColor("#93C5FD"));
+        card3.addView(navStatusView, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(2), 0, dp(8)));
+
+        card3.addView(makeLabel("Tujuan (WAJIB isi di sini / Share dari Google Maps agar garis biru tampil):"));
 
         destInput = new EditText(this);
-        destInput.setHint("Contoh: Monas Jakarta / Stasiun Gambir");
+        destInput.setHint("Contoh: Stasiun Tugu / Mall / Nama Jalan");
         destInput.setTextColor(Color.WHITE);
         destInput.setHintTextColor(Color.parseColor("#64748B"));
         destInput.setSingleLine(true);
@@ -223,7 +230,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         btnTheme = makeButton("TEMA: MALAM", "#1E293B", Color.parseColor("#38BDF8"));
         btnTheme.setOnClickListener(v -> {
             NavState.setDayTheme(this, !NavState.isDayTheme);
-            sendBridgeAction(WatchBridgeService.ACTION_PUSH_THEME, null);
+            sendBridgeAction(WatchBridgeService.ACTION_PUSH_THEME, null, false);
             updateUiNow();
         });
         LinearLayout.LayoutParams lpTh = new LinearLayout.LayoutParams(0, dp(44), 1f);
@@ -234,7 +241,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
         // Card 4: Live Log
         LinearLayout card4 = makeCard();
-        card4.addView(makeSectionTitle("Log Aktivitas Bluetooth"));
+        card4.addView(makeSectionTitle("Log Aktivitas Bluetooth & Navigasi"));
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setTypeface(Typeface.MONOSPACE);
@@ -248,12 +255,12 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
     private void onConnectClicked() {
         if (!saveCurrentWatchConfig()) return;
-        sendBridgeAction(WatchBridgeService.ACTION_START, null);
+        sendBridgeAction(WatchBridgeService.ACTION_START, null, false);
     }
 
     private void onStartDemo() {
         if (!saveCurrentWatchConfig()) return;
-        sendBridgeAction(WatchBridgeService.ACTION_START_DEMO, null);
+        sendBridgeAction(WatchBridgeService.ACTION_START_DEMO, null, false);
     }
 
     private void onStartRouteAndMaps() {
@@ -263,17 +270,9 @@ public class MainActivity extends Activity implements NavState.UiObserver {
             return;
         }
         if (!saveCurrentWatchConfig()) return;
-        sendBridgeAction(WatchBridgeService.ACTION_START_ROUTE, dest);
-
-        // Also open Google Maps turn-by-turn navigation directly
-        try {
-            Uri uri = Uri.parse("google.navigation:q=" + Uri.encode(dest));
-            Intent mapIntent = new Intent(Intent.ACTION_VIEW, uri);
-            mapIntent.setPackage("com.google.android.apps.maps");
-            startActivity(mapIntent);
-        } catch (Throwable t) {
-            Toast.makeText(this, "Rute dikirim ke jam. Buka Google Maps secara manual.", Toast.LENGTH_SHORT).show();
-        }
+        // WatchBridgeService resolves exact lat,lon -> draws blue OSRM route -> launches Google Maps to the EXACT same pin!
+        sendBridgeAction(WatchBridgeService.ACTION_START_ROUTE, dest, true);
+        Toast.makeText(this, "Menghitung garis rute & membuka Google Maps...", Toast.LENGTH_SHORT).show();
     }
 
     private boolean saveCurrentWatchConfig() {
@@ -294,10 +293,11 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         return true;
     }
 
-    private void sendBridgeAction(String action, String dest) {
+    private void sendBridgeAction(String action, String dest, boolean launchGmaps) {
         Intent i = new Intent(this, WatchBridgeService.class);
         i.setAction(action);
         if (dest != null) i.putExtra(WatchBridgeService.EXTRA_DEST, dest);
+        i.putExtra(WatchBridgeService.EXTRA_LAUNCH_GMAPS, launchGmaps);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
         else startService(i);
     }
@@ -309,7 +309,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
             destInput.setText(shared.trim());
             NavState.addLog("Menerima tujuan dari Google Maps Share");
             if (saveCurrentWatchConfig()) {
-                sendBridgeAction(WatchBridgeService.ACTION_START_ROUTE, shared.trim());
+                sendBridgeAction(WatchBridgeService.ACTION_START_ROUTE, shared.trim(), false);
             }
         }
     }
@@ -388,13 +388,11 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
-                Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                startActivity(i);
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
                 return;
             }
         } catch (Throwable ignored) {}
-        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
-        startActivity(i);
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     @Override
@@ -416,6 +414,15 @@ public class MainActivity extends Activity implements NavState.UiObserver {
                 + "  |  Bluetooth: " + (hasBt ? "OK" : "BELUM")
                 + "  |  GPS: " + (hasLoc ? "OK" : "BELUM")
                 + "\nStatus: " + NavState.connectionStatus);
+
+        String gpsStr = NavState.hasGpsFix
+                ? String.format(Locale.US, "GPS: %.4f, %.4f (%.0f\u00b0)", NavState.gpsLat, NavState.gpsLon, NavState.gpsBearing)
+                : "GPS: Menunggu lokasi HP...";
+        String routeStr = (NavState.routePoints != null && NavState.routePoints.size() >= 2)
+                ? "Garis Biru: AKTIF (" + NavState.routePoints.size() + " titik)"
+                : "Garis Biru: Belum ada (isi tujuan / Share dari Maps)";
+        String arrowStr = NavState.arrowDebug.isEmpty() ? NavState.direction : NavState.arrowDebug;
+        navStatusView.setText(gpsStr + "\n" + routeStr + "\nPanah Terdeteksi: " + arrowStr);
 
         btnTheme.setText(NavState.isDayTheme ? "TEMA: SIANG" : "TEMA: MALAM");
         String logs = NavState.getLogsText();
