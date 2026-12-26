@@ -146,11 +146,11 @@ public class WatchBridgeService extends Service implements LocationListener {
                     if (session != null && session.isAlive() && (NavState.isLive || NavState.isDemo)) {
                         if (!demoActive) refreshBestLastKnownLocation();
                         long now = System.currentTimeMillis();
-                        if (now - lastMapSentAt > 3500) {
+                        if (now - lastMapSentAt > 2400) {
                             scheduleMapRender(false);
                         }
                     }
-                    Thread.sleep(1500);
+                    Thread.sleep(1000);
                 } catch (InterruptedException ie) {
                     break;
                 } catch (Throwable t) {
@@ -324,7 +324,7 @@ public class WatchBridgeService extends Service implements LocationListener {
             if (bearingDiff > 180f) bearingDiff = 360f - bearingDiff;
             boolean verChanged = (lastRenderedMapVer != NavState.mapVersion);
 
-            if (!force && !verChanged && movedMeters < 8.0 && bearingDiff < 18f && (now - lastMapSentAt) < 9000L) {
+            if (!force && !verChanged && movedMeters < 4.0 && bearingDiff < 12f && (now - lastMapSentAt) < 4000L) {
                 return;
             }
 
@@ -405,12 +405,16 @@ public class WatchBridgeService extends Service implements LocationListener {
                     String distStr = rr.distanceMeters >= 1000
                             ? String.format(Locale.US, "%.1f km", rr.distanceMeters / 1000.0)
                             : String.format(Locale.US, "%d m", Math.round(rr.distanceMeters));
-                    long mins = Math.max(1, Math.round(rr.durationSeconds / 60.0));
-                    String etaStr = mins + " mnt \u00b7 " + distStr;
+                    // Do NOT display raw OSRM free-flow minutes (too fast vs Indonesian city traffic);
+                    // wait for Google Maps live notification to fill the real traffic ETA!
+                    String etaStr = "Menunggu ETA Maps \u00b7 " + distStr;
                     NavState.mapVersion++;
-                    NavState.updateNav(true, false, NavState.direction.equals("IDLE") ? "STRAIGHT" : NavState.direction,
-                            distStr, "Menuju " + query, etaStr);
-                    NavState.addLog("Garis biru OSRM siap: " + etaStr + " (" + rr.points.size() + " titik)");
+                    if (!NavState.isLive || NavState.eta.isEmpty()) {
+                        NavState.updateNav(true, false,
+                                NavState.direction.equals("IDLE") ? "STRAIGHT" : NavState.direction,
+                                distStr, "Menuju " + query, etaStr);
+                    }
+                    NavState.addLog("Garis biru OSRM siap: " + distStr + " (" + rr.points.size() + " titik)");
                     btWorker.execute(this::sendCurrentNavSafe);
                     scheduleMapRender(true);
                     return;
@@ -552,7 +556,7 @@ public class WatchBridgeService extends Service implements LocationListener {
             scheduleMapRender(true);
         } else if (NavState.isLive) {
             double d = MapRenderer.distanceMeters(lat, lon, lastMapLat, lastMapLon);
-            if (d >= 8.0) {
+            if (d >= 4.0) {
                 scheduleMapRender(false);
             }
         }

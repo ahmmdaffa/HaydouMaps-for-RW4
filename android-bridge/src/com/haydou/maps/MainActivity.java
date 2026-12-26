@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -71,6 +72,11 @@ public class MainActivity extends Activity implements NavState.UiObserver {
     protected void onResume() {
         super.onResume();
         NavState.setObserver(this);
+        if (isNotifListenerEnabled() && !NavState.listenerConnected) {
+            try {
+                NotificationListenerService.requestRebind(new ComponentName(this, MapsNavListenerService.class));
+            } catch (Throwable ignored) {}
+        }
         refreshPairedDevices();
         updateUiNow();
     }
@@ -112,7 +118,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         root.addView(hdr);
 
         TextView sub = new TextView(this);
-        sub.setText("v1.0.1 · Peta Heading-Up + Garis Biru + Deteksi Ikon Panah Google Maps");
+        sub.setText("v1.0.2 · Peta Charcoal Kontras + Garis Biru + Sync Live Google Maps");
         sub.setTextSize(12);
         sub.setTextColor(Color.parseColor("#94A3B8"));
         sub.setPadding(0, dp(4), 0, dp(14));
@@ -422,7 +428,8 @@ public class MainActivity extends Activity implements NavState.UiObserver {
                 ? "Garis Biru: AKTIF (" + NavState.routePoints.size() + " titik)"
                 : "Garis Biru: Belum ada (isi tujuan / Share dari Maps)";
         String arrowStr = NavState.arrowDebug.isEmpty() ? NavState.direction : NavState.arrowDebug;
-        navStatusView.setText(gpsStr + "\n" + routeStr + "\nPanah Terdeteksi: " + arrowStr);
+        String rawStr = NavState.rawMapsNotif.isEmpty() ? "(belum ada notifikasi Google Maps masuk)" : NavState.rawMapsNotif;
+        navStatusView.setText(gpsStr + "\n" + routeStr + "\nPanah: " + arrowStr + "\nMaps Notif: " + rawStr);
 
         btnTheme.setText(NavState.isDayTheme ? "TEMA: SIANG" : "TEMA: MALAM");
         String logs = NavState.getLogsText();

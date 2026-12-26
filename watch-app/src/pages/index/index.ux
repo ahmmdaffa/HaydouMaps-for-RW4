@@ -184,7 +184,8 @@ export default {
 
     // Live map JPEG state
     mapSrc: '',
-    mapSlot: 0,
+    lastMapUri: '',
+    mapSeq: 1,
     rxMapId: -1,
     rxMapTotal: 0,
     rxMapChunks: null,
@@ -414,14 +415,22 @@ export default {
     try {
       const bytes = b64ToUint8(b64)
       if (!bytes || bytes.length < 100) return
-      this.mapSlot = (this.mapSlot + 1) % 2
-      const uri = 'internal://files/hmap_' + this.mapSlot + '.jpg'
+      const seq = this.mapSeq
+      this.mapSeq = seq + 1
+      const prevUri = this.lastMapUri
+      const uri = 'internal://files/hm_' + seq + '.jpg'
       file.writeArrayBuffer({
         uri: uri,
         buffer: bytes,
         position: 0,
         success: function() {
+          self.lastMapUri = uri
           self.mapSrc = uri
+          if (prevUri && prevUri !== uri && typeof file.delete === 'function') {
+            try {
+              file.delete({ uri: prevUri, success: function() {}, fail: function() {} })
+            } catch (e) {}
+          }
         },
         fail: function() {}
       })

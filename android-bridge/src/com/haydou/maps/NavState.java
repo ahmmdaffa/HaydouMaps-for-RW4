@@ -33,6 +33,7 @@ public final class NavState {
     public static volatile String instruction = "Buka Google Maps atau tekan Demo";
     public static volatile String eta = "";
     public static volatile String arrowDebug = "";
+    public static volatile String rawMapsNotif = "";
     public static volatile long navSeq = 0;
 
     // Live GPS (only considered valid when hasGpsFix == true)
@@ -93,6 +94,17 @@ public final class NavState {
             navSeq++;
             notifyUi();
         }
+    }
+
+    public static void clearNavKeepRoute() {
+        isLive = false;
+        isDemo = false;
+        direction = "IDLE";
+        distance = "HaydouMaps";
+        instruction = "Menunggu Google Maps...";
+        eta = "";
+        navSeq++;
+        notifyUi();
     }
 
     public static void clearNav() {
