@@ -14,6 +14,10 @@ public final class NavState {
     private static final String KEY_MAC = "watch_mac";
     private static final String KEY_AUTH = "watch_auth_key";
     private static final String KEY_DAY = "day_theme";
+    private static final String KEY_MODE = "nav_mode";
+
+    public static final int MODE_MIRROR = 0;
+    public static final int MODE_GPS = 1;
 
     public interface UiObserver {
         void onStateChanged();
@@ -22,7 +26,13 @@ public final class NavState {
     public static volatile boolean serviceRunning = false;
     public static volatile boolean watchConnected = false;
     public static volatile boolean listenerConnected = false;
+    public static volatile boolean mirrorActive = false;
+    public static volatile int navMode = MODE_MIRROR;
     public static volatile String connectionStatus = "Belum terhubung";
+    public static volatile String syncStat = "Siap";
+    public static volatile float lastFrameKb = 0f;
+    public static volatile long lastAckMs = 0L;
+    public static volatile int framesSent = 0;
 
     public static volatile boolean isLive = false;
     public static volatile boolean isDemo = false;
@@ -134,9 +144,22 @@ public final class NavState {
         }
     }
 
+    public static void setNavMode(Context ctx, int mode) {
+        if (mode != MODE_MIRROR && mode != MODE_GPS) return;
+        if (navMode != mode) {
+            navMode = mode;
+            if (ctx != null) {
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().putInt(KEY_MODE, mode).apply();
+            }
+            notifyUi();
+        }
+    }
+
     public static void loadPrefs(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         isDayTheme = sp.getBoolean(KEY_DAY, false);
+        navMode = sp.getInt(KEY_MODE, MODE_MIRROR);
     }
 
     public static String getSavedMac(Context ctx) {

@@ -34,10 +34,10 @@ import java.util.regex.Pattern;
  * and Heading-Up OpenStreetMap JPEG renderer with vivid Google-blue route polyline for Redmi Watch 4.
  */
 public final class MapRenderer {
-    public static final int MAP_W = 240;
-    public static final int MAP_H = 136;
+    public static final int MAP_W = 195;
+    public static final int MAP_H = 225;
     private static final int TILE_SIZE = 256;
-    private static final String UA = "HaydouMaps/1.0.1 (RedmiWatch4; non-commercial)";
+    private static final String UA = "HaydouMaps/1.1.0 (RedmiWatch4; non-commercial)";
 
     private static final LruCache<String, Bitmap> TILE_CACHE = new LruCache<>(64);
 
@@ -228,9 +228,9 @@ public final class MapRenderer {
         double centerX = lonToWorldX(centerLon, worldSize);
         double centerY = latToWorldY(centerLat, worldSize);
 
-        // Anchor GPS marker near lower-center so more road ahead is visible
+        // Anchor GPS marker near lower-center so more road ahead is visible between top & bottom HUDs
         float anchorX = MAP_W / 2f;
-        float anchorY = MAP_H * 0.66f;
+        float anchorY = MAP_H * 0.62f;
         double originX = centerX - anchorX;
         double originY = centerY - anchorY;
 
@@ -389,7 +389,7 @@ public final class MapRenderer {
         canvas.restore();
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        bmp.compress(Bitmap.CompressFormat.JPEG, 58, baos);
+        bmp.compress(Bitmap.CompressFormat.JPEG, 52, baos);
         bmp.recycle();
         return baos.toByteArray();
     }
@@ -417,8 +417,8 @@ public final class MapRenderer {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(u).openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
             conn.setRequestProperty("User-Agent", UA);
             if (conn.getResponseCode() == 200) {
                 InputStream is = conn.getInputStream();
