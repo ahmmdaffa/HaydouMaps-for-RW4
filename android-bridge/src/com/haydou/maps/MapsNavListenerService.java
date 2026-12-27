@@ -58,11 +58,22 @@ public class MapsNavListenerService extends NotificationListenerService {
         NavState.notifyUi();
     }
 
+    private long lastPushedNavSeq = -1L;
+    private long lastPushAtMs = 0L;
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) return;
+        long beforeSeq = NavState.navSeq;
         if (parseNotification(sbn)) {
-            pushUpdateToBridge();
+            long now = System.currentTimeMillis();
+            if (NavState.navSeq != lastPushedNavSeq && (NavState.navSeq != beforeSeq || (now - lastPushAtMs) > 2500L)) {
+                if ((now - lastPushAtMs) >= 750L) {
+                    lastPushedNavSeq = NavState.navSeq;
+                    lastPushAtMs = now;
+                    pushUpdateToBridge();
+                }
+            }
         }
     }
 
@@ -229,8 +240,35 @@ public class MapsNavListenerService extends NotificationListenerService {
             NavState.addLog("Google Maps -> " + dir + " [" + source + "] " + dist + " | " + instr + " | " + eta);
         }
 
+        double etaDistMeters = parseDistanceMeters(eta);
+        if (etaDistMeters > 0) {
+            NavState.autoMatchRouteToGoogleMaps(etaDistMeters);
+        }
+
         NavState.updateNav(true, false, dir, dist, instr, eta);
         return true;
+    }
+
+    /** Extract total remaining route distance in meters from Google Maps ETA text (e.g. "9 mnt · 2,7 km"). */
+    private static double parseDistanceMeters(String text) {
+        if (text == null || text.isEmpty()) return -1.0;
+        Matcher m = INLINE_DIST.matcher(text);
+        if (!m.find()) return -1.0;
+        try {
+            String raw = m.group(1).toLowerCase(Locale.ROOT).trim();
+            boolean isKm = raw.endsWith("km");
+            boolean isMi = raw.endsWith("mi");
+            boolean isFt = raw.endsWith("ft");
+            String num = raw.replaceAll("[^0-9.,]", "").replace(',', '.');
+            if (num.isEmpty()) return -1.0;
+            double v = Double.parseDouble(num);
+            if (isKm) return v * 1000.0;
+            if (isMi) return v * 1609.34;
+            if (isFt) return v * 0.3048;
+            return v;
+        } catch (Throwable ignored) {
+            return -1.0;
+        }
     }
 
     /** Matches ONLY explicit turn/maneuver keywords; returns UNKNOWN for generic street text like "ke arah Jl. X". */

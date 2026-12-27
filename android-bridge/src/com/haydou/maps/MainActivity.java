@@ -14,10 +14,11 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
@@ -39,18 +40,16 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
- * HaydouMaps Bridge v1.1.0 — Warm cream + white card + golden-yellow hero + floating obsidian bottom bar.
- * No address search box: destination is chosen directly inside official Google Maps via "Buka Maps".
+ * HaydouMaps Bridge v1.2.0 — Warm cream + white card + golden-yellow hero + floating obsidian bottom bar.
+ * Zero mirroring, zero address box, zero manual vehicle picker:
+ * everything is chosen naturally in Google Maps (Share 1x for Auto-Match blue route, phone screen off OK).
  */
 public class MainActivity extends Activity implements NavState.UiObserver {
     private static final int REQ_PERMS = 101;
-    private static final int REQ_MEDIA_PROJECTION = 202;
 
-    // Palette matching user reference (warm cream, crisp white, obsidian black, golden yellow)
     private static final int COL_BG = Color.parseColor("#F4F3EE");
     private static final int COL_WHITE = Color.WHITE;
     private static final int COL_BORDER = Color.parseColor("#E8E6DE");
@@ -65,7 +64,6 @@ public class MainActivity extends Activity implements NavState.UiObserver {
     private static final int COL_RED_BG = Color.parseColor("#FEE2E2");
     private static final int COL_AMBER = Color.parseColor("#D97706");
 
-    private int activeTab = 0;
     private ScrollView tabHome;
     private ScrollView tabSettings;
     private ScrollView tabLogs;
@@ -73,27 +71,23 @@ public class MainActivity extends Activity implements NavState.UiObserver {
     private TextView navBtnSettings;
     private TextView navBtnLogs;
 
-    // Header
     private View headerPermDot;
 
     // Home Tab widgets
     private TextView homeWatchStatus;
     private TextView homeWatchSub;
-    private TextView homeModeTitle;
-    private TextView homeModeSub;
+    private TextView homeMapStyle;
+    private TextView homeSyncSub;
     private TextView btnConnectLabel;
-    private TextView chipMirror;
-    private TextView chipGps;
-    private TextView chipTheme;
+    private TextView chipDark;
+    private TextView chipLight;
     private TextView heroBadge;
     private TextView heroTitle;
     private TextView heroInstr;
     private TextView heroEta;
-    private TextView metric1Label;
-    private TextView metric1Val;
-    private TextView metric2Val;
-    private TextView metric3Val;
-    private LinearLayout btnStopMirror;
+    private TextView metricGpsVal;
+    private TextView metricRouteVal;
+    private TextView metricSyncVal;
 
     // Settings Tab widgets
     private Spinner deviceSpinner;
@@ -238,7 +232,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         brand.setTypeface(null, Typeface.BOLD);
         brand.setTextColor(COL_TEXT_PRIMARY);
         TextView brandSub = new TextView(this);
-        brandSub.setText("Redmi Watch 4 \u00b7 v1.1.0");
+        brandSub.setText("Redmi Watch 4 \u00b7 v1.2.3");
         brandSub.setTextSize(12);
         brandSub.setTextColor(COL_TEXT_MUTED);
         titleCol.addView(brand);
@@ -266,14 +260,13 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
         LinearLayout leftStat = new LinearLayout(this);
         leftStat.setOrientation(LinearLayout.VERTICAL);
-        TextView l1 = makeMutedLabel("Status Jam");
+        leftStat.addView(makeMutedLabel("Status Jam"));
         homeWatchStatus = new TextView(this);
         homeWatchStatus.setText("Terputus");
         homeWatchStatus.setTextSize(22);
         homeWatchStatus.setTypeface(null, Typeface.BOLD);
         homeWatchStatus.setTextColor(COL_TEXT_PRIMARY);
         homeWatchSub = makeMutedLabel("Belum tersambung");
-        leftStat.addView(l1);
         leftStat.addView(homeWatchStatus, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(2), 0, dp(2)));
         leftStat.addView(homeWatchSub);
         statRow.addView(leftStat, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -286,16 +279,15 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
         LinearLayout rightStat = new LinearLayout(this);
         rightStat.setOrientation(LinearLayout.VERTICAL);
-        TextView l2 = makeMutedLabel("Mode Aktif");
-        homeModeTitle = new TextView(this);
-        homeModeTitle.setText("Mirror Maps");
-        homeModeTitle.setTextSize(20);
-        homeModeTitle.setTypeface(null, Typeface.BOLD);
-        homeModeTitle.setTextColor(COL_TEXT_PRIMARY);
-        homeModeSub = makeMutedLabel("Sync: Siap");
-        rightStat.addView(l2);
-        rightStat.addView(homeModeTitle, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(2), 0, dp(2)));
-        rightStat.addView(homeModeSub);
+        rightStat.addView(makeMutedLabel("Peta Jam"));
+        homeMapStyle = new TextView(this);
+        homeMapStyle.setText("Esri Dark");
+        homeMapStyle.setTextSize(20);
+        homeMapStyle.setTypeface(null, Typeface.BOLD);
+        homeMapStyle.setTextColor(COL_TEXT_PRIMARY);
+        homeSyncSub = makeMutedLabel("234\u00d7270 \u00b7 Siap");
+        rightStat.addView(homeMapStyle, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(2), 0, dp(2)));
+        rightStat.addView(homeSyncSub);
         statRow.addView(rightStat, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         mainCard.addView(statRow, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(16)));
 
@@ -307,8 +299,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         btnOpenMaps.setLayoutParams(new LinearLayout.LayoutParams(0, dp(54), 1f));
         ctaRow.addView(btnOpenMaps);
 
-        View spacer = new View(this);
-        ctaRow.addView(spacer, new LinearLayout.LayoutParams(dp(10), dp(1)));
+        ctaRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), dp(1)));
 
         TextView[] connOut = new TextView[1];
         LinearLayout btnConnect = makePillActionWithRef("Sambungkan", COL_WHITE, new WatchIconView(this, COL_DARK), this::onToggleConnectClicked, connOut);
@@ -319,28 +310,24 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         mainCard.addView(ctaRow);
         col.addView(mainCard, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(18)));
 
-        // Section Label + Mode Chips
-        TextView secMode = new TextView(this);
-        secMode.setText("Pilih Mode");
-        secMode.setTextSize(15);
-        secMode.setTypeface(null, Typeface.BOLD);
-        secMode.setTextColor(COL_TEXT_PRIMARY);
-        col.addView(secMode, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, dp(4), 0, 0, dp(10)));
+        // Minimal Theme Selector Row (no Mirror toggle, no manual vehicle toggle!)
+        TextView secTheme = new TextView(this);
+        secTheme.setText("Tema Peta Jam");
+        secTheme.setTextSize(15);
+        secTheme.setTypeface(null, Typeface.BOLD);
+        secTheme.setTextColor(COL_TEXT_PRIMARY);
+        col.addView(secTheme, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, dp(4), 0, 0, dp(10)));
 
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipMirror = makeChip("Mirror Maps", () -> onSelectMode(NavState.MODE_MIRROR));
-        chipGps = makeChip("GPS Hemat", () -> onSelectMode(NavState.MODE_GPS));
-        chipTheme = makeChip("Malam", this::onToggleTheme);
+        chipDark = makeChip("Malam (Dark)", () -> onSetTheme(false));
+        chipLight = makeChip("Siang (Terang)", () -> onSetTheme(true));
 
-        LinearLayout.LayoutParams cLp1 = new LinearLayout.LayoutParams(0, dp(40), 1.15f);
-        cLp1.rightMargin = dp(8);
-        LinearLayout.LayoutParams cLp2 = new LinearLayout.LayoutParams(0, dp(40), 1.05f);
-        cLp2.rightMargin = dp(8);
-        LinearLayout.LayoutParams cLp3 = new LinearLayout.LayoutParams(0, dp(40), 0.85f);
-        chipRow.addView(chipMirror, cLp1);
-        chipRow.addView(chipGps, cLp2);
-        chipRow.addView(chipTheme, cLp3);
+        LinearLayout.LayoutParams cLp1 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        cLp1.rightMargin = dp(10);
+        LinearLayout.LayoutParams cLp2 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        chipRow.addView(chipDark, cLp1);
+        chipRow.addView(chipLight, cLp2);
         col.addView(chipRow, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(18)));
 
         // Hero Golden-Yellow Card
@@ -378,7 +365,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         hero.addView(heroTitle, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(4)));
 
         heroInstr = new TextView(this);
-        heroInstr.setText("Ketuk Buka Maps di atas untuk mulai navigasi.");
+        heroInstr.setText("Ketuk Buka Maps lalu Share tujuan 1x untuk garis biru.");
         heroInstr.setTextSize(14);
         heroInstr.setTextColor(Color.parseColor("#3F3A26"));
         heroInstr.setMaxLines(2);
@@ -386,7 +373,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         hero.addView(heroInstr, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(2)));
 
         heroEta = new TextView(this);
-        heroEta.setText("Mode senyap (tanpa getar & suara)");
+        heroEta.setText("Layar HP boleh dimatikan \u00b7 Mode senyap");
         heroEta.setTextSize(13);
         heroEta.setTypeface(null, Typeface.BOLD);
         heroEta.setTextColor(Color.parseColor("#2B2719"));
@@ -395,37 +382,30 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         // 3 Cream-Gold Metric Chips
         LinearLayout metrics = new LinearLayout(this);
         metrics.setOrientation(LinearLayout.HORIZONTAL);
-        TextView[] m1 = makeMetricChip("Mirror", "OFF");
-        metric1Label = m1[0];
-        metric1Val = m1[1];
-        TextView[] m2 = makeMetricChip("Notif", "BELUM");
-        metric2Val = m2[1];
+        TextView[] m1 = makeMetricChip("GPS", "CARI");
+        metricGpsVal = m1[1];
+        TextView[] m2 = makeMetricChip("Garis Biru", "Belum");
+        metricRouteVal = m2[1];
+        ((View) m2[0].getParent()).setOnClickListener(v -> {
+            if (NavState.destPoint != null || (NavState.routePoints != null && !NavState.routePoints.isEmpty())) {
+                sendBridgeAction(WatchBridgeService.ACTION_CLEAR_ROUTE);
+                Toast.makeText(this, "Garis biru direset", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Bagikan (Share) tujuan dari Google Maps ke HaydouMaps", Toast.LENGTH_SHORT).show();
+            }
+        });
         TextView[] m3 = makeMetricChip("Sync", "Siap");
-        metric3Val = m3[1];
+        metricSyncVal = m3[1];
 
-        LinearLayout.LayoutParams ml1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams ml1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         ml1.rightMargin = dp(8);
-        LinearLayout.LayoutParams ml2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams ml2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
         ml2.rightMargin = dp(8);
-        LinearLayout.LayoutParams ml3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+        LinearLayout.LayoutParams ml3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
         metrics.addView((View) m1[0].getParent(), ml1);
         metrics.addView((View) m2[0].getParent(), ml2);
         metrics.addView((View) m3[0].getParent(), ml3);
         hero.addView(metrics);
-
-        // Stop Mirror button (shown only while Mirror active)
-        btnStopMirror = new LinearLayout(this);
-        btnStopMirror.setGravity(Gravity.CENTER);
-        btnStopMirror.setBackground(roundRect(COL_DARK, 22, 0, 0));
-        btnStopMirror.setVisibility(View.GONE);
-        btnStopMirror.setOnClickListener(v -> sendBridgeAction(WatchBridgeService.ACTION_STOP_MIRROR));
-        TextView stopTxt = new TextView(this);
-        stopTxt.setText("Hentikan Mirror");
-        stopTxt.setTextSize(13);
-        stopTxt.setTypeface(null, Typeface.BOLD);
-        stopTxt.setTextColor(COL_WHITE);
-        btnStopMirror.addView(stopTxt);
-        hero.addView(btnStopMirror, lpMatch(dp(44), 0, dp(12), 0, 0));
 
         col.addView(hero);
         return col;
@@ -446,7 +426,6 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         TextView sub = makeMutedLabel("Koneksi Bluetooth SPP V1 Redmi Watch 4 & izin sistem");
         col.addView(sub, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(16)));
 
-        // Watch & Auth Key Card
         LinearLayout watchCard = makeWhiteCard(22);
         watchCard.addView(makeCardTitle("Perangkat Jam & Auth Key"));
 
@@ -462,7 +441,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         LinearLayout authRow = new LinearLayout(this);
         authRow.setOrientation(LinearLayout.HORIZONTAL);
         authInput = new EditText(this);
-        authInput.setHint("0x2058d3f8...");
+        authInput.setHint("0x01234567...");
         authInput.setText(NavState.getSavedAuthKey(this));
         authInput.setTextColor(COL_TEXT_PRIMARY);
         authInput.setHintTextColor(Color.parseColor("#9CA3AF"));
@@ -495,7 +474,6 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         watchCard.addView(btnSave, lpMatch(dp(48), 0, 0, 0, 0));
         col.addView(watchCard, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(14)));
 
-        // Permissions Card
         LinearLayout permCard = makeWhiteCard(22);
         permCard.addView(makeCardTitle("3 Izin Penting Android / MIUI"));
 
@@ -506,7 +484,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         pillNotifPerm = p1[0];
 
         TextView[] p2 = new TextView[1];
-        permCard.addView(makePermRow("Bluetooth & GPS", "Koneksi jam + lokasi akurat", "Izinkan", p2,
+        permCard.addView(makePermRow("Bluetooth & GPS", "Pilih 'Izinkan sepanjang waktu'", "Izinkan", p2,
                 this::requestRuntimePermissions),
                 lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(10)));
         pillBtGpsPerm = p2[0];
@@ -517,13 +495,12 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         pillBattPerm = p3[0];
         col.addView(permCard, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(14)));
 
-        // Compact Tip Card
         LinearLayout tipCard = makeWhiteCard(22);
-        tipCard.addView(makeCardTitle("Tips Pakai Cepat"));
+        tipCard.addView(makeCardTitle("Cara Pakai v1.2 (Tanpa Mirroring)"));
         TextView tips = new TextView(this);
-        tips.setText("1. Tutup Mi Fitness sementara saat navigasi agar Bluetooth tidak rebutan.\n"
-                + "2. Mode Mirror: ketuk Buka Maps, izinkan tangkap layar, lalu pakai Google Maps seperti biasa.\n"
-                + "3. Mode GPS Hemat: layar HP boleh mati — cukup Bagikan lokasi dari Google Maps ke HaydouMaps.");
+        tips.setText("1. Tutup Mi Fitness sementara agar Bluetooth tidak rebutan, lalu ketuk Sambungkan.\n"
+                + "2. Ketuk Buka Maps → cari tujuan di Google Maps → ketuk Bagikan (Share) → HaydouMaps (1 tap).\n"
+                + "3. Pilih Motor/Mobil/Sepeda di Google Maps lalu Mulai — garis biru otomatis cocok, layar HP boleh dimatikan!");
         tips.setTextSize(13);
         tips.setLineSpacing(dp(3), 1f);
         tips.setTextColor(COL_TEXT_MUTED);
@@ -545,12 +522,12 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         hdr.setTextColor(COL_TEXT_PRIMARY);
         col.addView(hdr, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(4)));
 
-        TextView sub = makeMutedLabel("Tes tampilan jam & pantau aktivitas Bluetooth / Maps");
+        TextView sub = makeMutedLabel("Tes tampilan peta 234\u00d7270 & pantau log");
         col.addView(sub, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(16)));
 
         LinearLayout demoCard = makeWhiteCard(22);
         demoCard.addView(makeCardTitle("Simulasi Tampilan Jam"));
-        TextView dSub = makeMutedLabel("Kirim simulasi rute kiri/kanan/bundaran ke Redmi Watch 4.");
+        TextView dSub = makeMutedLabel("Kirim simulasi peta tajam + panah kiri/kanan/bundaran.");
         demoCard.addView(dSub, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(4), 0, dp(12)));
         LinearLayout btnDemo = new LinearLayout(this);
         btnDemo.setGravity(Gravity.CENTER);
@@ -566,7 +543,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         col.addView(demoCard, lpMatch(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(14)));
 
         LinearLayout rawCard = makeWhiteCard(22);
-        rawCard.addView(makeCardTitle("Maps Notif (Debug)"));
+        rawCard.addView(makeCardTitle("Maps Notif & Auto-Match (Debug)"));
         rawNotifView = new TextView(this);
         rawNotifView.setTextSize(12);
         rawNotifView.setTypeface(Typeface.MONOSPACE);
@@ -589,7 +566,6 @@ public class MainActivity extends Activity implements NavState.UiObserver {
     }
 
     private void switchTab(int idx) {
-        activeTab = idx;
         tabHome.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         tabSettings.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         tabLogs.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
@@ -612,63 +588,29 @@ public class MainActivity extends Activity implements NavState.UiObserver {
     }
 
     private void onOpenMapsClicked() {
-        if (NavState.navMode == NavState.MODE_MIRROR && !NavState.mirrorActive) {
-            if (!saveCurrentWatchConfig()) {
-                switchTab(1);
-                return;
-            }
+        if (!NavState.serviceRunning && saveCurrentWatchConfig()) {
             sendBridgeAction(WatchBridgeService.ACTION_START);
-            requestMediaProjectionForMaps();
-            return;
         }
         launchGoogleMaps();
-    }
-
-    private void requestMediaProjectionForMaps() {
-        try {
-            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            if (mpm == null) {
-                Toast.makeText(this, "Perangkat tidak mendukung Mirror layar", Toast.LENGTH_SHORT).show();
-                launchGoogleMaps();
-                return;
-            }
-            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION);
-        } catch (Throwable t) {
-            Toast.makeText(this, "Gagal meminta izin Mirror: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-            launchGoogleMaps();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_MEDIA_PROJECTION) {
-            if (resultCode == RESULT_OK && data != null) {
-                Intent i = new Intent(this, WatchBridgeService.class);
-                i.setAction(WatchBridgeService.ACTION_START_MIRROR);
-                i.putExtra(WatchBridgeService.EXTRA_RESULT_CODE, resultCode);
-                i.putExtra(WatchBridgeService.EXTRA_RESULT_DATA, data);
-                i.putExtra(WatchBridgeService.EXTRA_LAUNCH_GMAPS, true);
-                startSvc(i);
-                Toast.makeText(this, "Mirror aktif! Membuka Google Maps...", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "Izin Mirror dibatalkan", Toast.LENGTH_SHORT).show();
-            }
-            updateUiNow();
-        }
     }
 
     private void launchGoogleMaps() {
         try {
             Intent launch = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps");
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
-            } else {
-                Toast.makeText(this, "Google Maps tidak ditemukan di HP", Toast.LENGTH_SHORT).show();
+            if (launch == null) {
+                launch = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"));
+                launch.setPackage("com.google.android.apps.maps");
             }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
         } catch (Throwable t) {
-            Toast.makeText(this, "Gagal membuka Google Maps", Toast.LENGTH_SHORT).show();
+            try {
+                Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com"));
+                web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(web);
+            } catch (Throwable t2) {
+                Toast.makeText(this, "Gagal membuka Google Maps", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -684,20 +626,8 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         }
     }
 
-    private void onSelectMode(int mode) {
-        NavState.setNavMode(this, mode);
-        if (NavState.serviceRunning) {
-            Intent i = new Intent(this, WatchBridgeService.class);
-            i.setAction(WatchBridgeService.ACTION_SET_MODE);
-            i.putExtra(WatchBridgeService.EXTRA_MODE, mode);
-            startSvc(i);
-        }
-        updateUiNow();
-    }
-
-    private void onToggleTheme() {
-        boolean next = !NavState.isDayTheme;
-        NavState.setDayTheme(this, next);
+    private void onSetTheme(boolean day) {
+        NavState.setDayTheme(this, day);
         if (NavState.serviceRunning) {
             sendBridgeAction(WatchBridgeService.ACTION_PUSH_THEME);
         }
@@ -713,7 +643,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
                 return;
             }
             sendBridgeAction(WatchBridgeService.ACTION_START_DEMO);
-            Toast.makeText(this, "Demo dikirim ke Redmi Watch 4", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Demo peta 234x270 dikirim ke jam", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -745,21 +675,52 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         else startService(i);
     }
 
+    private void trySaveConfigSilently() {
+        int idx = deviceSpinner != null ? deviceSpinner.getSelectedItemPosition() : -1;
+        String mac = (idx >= 0 && idx < pairedMacs.size()) ? pairedMacs.get(idx) : NavState.getSavedMac(this);
+        String key = authInput != null ? authInput.getText().toString().trim() : NavState.getSavedAuthKey(this);
+        String cleanKey = (key.startsWith("0x") || key.startsWith("0X")) ? key.substring(2) : key;
+        if (!mac.isEmpty() && cleanKey.length() == 32) {
+            NavState.saveWatchConfig(this, mac, key);
+        }
+    }
+
     private void handleShareIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
-        String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
-        if (shared != null && !shared.trim().isEmpty()) {
-            NavState.addLog("Menerima tujuan dari Share Google Maps");
-            NavState.setNavMode(this, NavState.MODE_GPS);
-            if (saveCurrentWatchConfig()) {
-                Intent i = new Intent(this, WatchBridgeService.class);
-                i.setAction(WatchBridgeService.ACTION_START_ROUTE);
-                i.putExtra(WatchBridgeService.EXTRA_DEST, shared.trim());
-                i.putExtra(WatchBridgeService.EXTRA_LAUNCH_GMAPS, false);
-                startSvc(i);
-                Toast.makeText(this, "Rute GPS Hemat disiapkan dari Share Maps", Toast.LENGTH_SHORT).show();
-            }
+        if (intent.getBooleanExtra("_haydou_handled", false)) return;
+        intent.putExtra("_haydou_handled", true);
+
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        String title = intent.getStringExtra(Intent.EXTRA_TITLE);
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String dataUri = intent.getDataString();
+
+        StringBuilder sb = new StringBuilder();
+        if (subject != null && !subject.trim().isEmpty()) sb.append(subject.trim()).append('\n');
+        if (title != null && !title.trim().isEmpty() && (subject == null || !title.trim().equalsIgnoreCase(subject.trim()))) {
+            sb.append(title.trim()).append('\n');
         }
+        if (text != null && !text.trim().isEmpty()) sb.append(text.trim());
+        else if (dataUri != null && !dataUri.trim().isEmpty()) sb.append(dataUri.trim());
+
+        String combined = sb.toString().trim();
+        if (combined.isEmpty()) return;
+
+        String preview = combined.replace('\n', ' ');
+        if (preview.length() > 70) preview = preview.substring(0, 70) + "...";
+        NavState.addLog("Share Maps masuk: " + preview);
+
+        trySaveConfigSilently();
+        Intent i = new Intent(this, WatchBridgeService.class);
+        i.setAction(WatchBridgeService.ACTION_START_ROUTE);
+        i.putExtra(WatchBridgeService.EXTRA_DEST, combined);
+        startSvc(i);
+        Toast.makeText(this, "Membuat garis biru... lanjut Mulai di Google Maps", Toast.LENGTH_LONG).show();
+
+        // Give MIUI 450ms to promote WatchBridgeService to foreground before returning to Google Maps
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try { moveTaskToBack(true); } catch (Throwable ignored) {}
+        }, 450L);
     }
 
     private void refreshPairedDevices() {
@@ -865,34 +826,23 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         boolean hasBatt = isIgnoringBattery();
         boolean allPerm = hasNotif && hasLoc && hasBt;
 
-        // Header perm indicator
         headerPermDot.setBackground(roundRect(allPerm ? COL_GREEN : COL_AMBER, 5, COL_WHITE, 1));
 
-        // Status Card
         boolean conn = NavState.watchConnected;
         homeWatchStatus.setText(conn ? "Terhubung" : (NavState.serviceRunning ? "Menyambung" : "Terputus"));
         homeWatchStatus.setTextColor(conn ? COL_GREEN : COL_TEXT_PRIMARY);
         homeWatchSub.setText(NavState.connectionStatus);
 
-        boolean isMirrorMode = (NavState.navMode == NavState.MODE_MIRROR);
-        homeModeTitle.setText(isMirrorMode ? "Mirror Maps" : "GPS Hemat");
-        homeModeSub.setText("Sync: " + NavState.syncStat);
+        homeMapStyle.setText(NavState.isDayTheme ? "Esri Siang" : "Esri Dark");
+        homeSyncSub.setText("234\u00d7270 \u00b7 " + NavState.syncStat);
 
         btnConnectLabel.setText(NavState.serviceRunning ? "Putuskan" : "Sambungkan");
 
-        // Mode & theme chips
-        styleChip(chipMirror, isMirrorMode);
-        styleChip(chipGps, !isMirrorMode);
-        chipTheme.setText(NavState.isDayTheme ? "Siang" : "Malam");
-        styleChip(chipTheme, false);
+        styleChip(chipDark, !NavState.isDayTheme);
+        styleChip(chipLight, NavState.isDayTheme);
 
-        // Hero Card
-        boolean activeBadge = NavState.mirrorActive || NavState.isLive || NavState.isDemo;
-        if (NavState.mirrorActive) {
-            heroBadge.setText("MIRROR");
-            heroBadge.setBackground(roundRect(COL_GREEN, 12, 0, 0));
-            heroBadge.setTextColor(COL_WHITE);
-        } else if (NavState.isLive) {
+        boolean activeBadge = NavState.isLive || NavState.isDemo;
+        if (NavState.isLive) {
             heroBadge.setText("LIVE");
             heroBadge.setBackground(roundRect(COL_GREEN, 12, 0, 0));
             heroBadge.setTextColor(COL_WHITE);
@@ -912,33 +862,23 @@ public class MainActivity extends Activity implements NavState.UiObserver {
             heroEta.setText(NavState.eta.isEmpty() ? "Mengikuti Google Maps" : NavState.eta);
         } else {
             heroTitle.setText("Pilih tujuan di Google Maps");
-            heroInstr.setText(isMirrorMode
-                    ? "Ketuk Buka Maps untuk mulai Mirror sama persis ke jam."
-                    : "Buka Google Maps lalu Bagikan/Share tujuan ke HaydouMaps.");
-            heroEta.setText("Mode senyap (tanpa getar & suara)");
+            heroInstr.setText("Ketuk Buka Maps lalu Share tujuan 1x untuk garis biru.");
+            heroEta.setText("Layar HP boleh dimatikan \u00b7 Mode senyap");
         }
 
-        if (isMirrorMode) {
-            metric1Label.setText("Mirror");
-            metric1Val.setText(NavState.mirrorActive ? "AKTIF" : "SIAP");
-        } else {
-            metric1Label.setText("GPS");
-            metric1Val.setText(NavState.hasGpsFix ? "OK" : "CARI");
-        }
-        metric2Val.setText(hasNotif ? (NavState.listenerConnected ? "AKTIF" : "ON") : "OFF");
-        metric3Val.setText(NavState.lastAckMs > 0 ? (NavState.lastAckMs + " ms") : NavState.syncStat);
+        metricGpsVal.setText(NavState.hasGpsFix ? "OK" : "CARI");
+        boolean hasRoute = (NavState.routePoints != null && NavState.routePoints.size() >= 2);
+        metricRouteVal.setText(hasRoute ? NavState.routeStatus : NavState.routeStatus);
+        metricSyncVal.setText(NavState.lastAckMs > 0 ? (NavState.lastAckMs + " ms") : NavState.syncStat);
 
-        btnStopMirror.setVisibility(NavState.mirrorActive ? View.VISIBLE : View.GONE);
-
-        // Settings pills
         stylePermPill(pillNotifPerm, hasNotif);
         stylePermPill(pillBtGpsPerm, hasBt && hasLoc);
         stylePermPill(pillBattPerm, hasBatt);
 
-        // Logs tab
         btnDemoLabel.setText(NavState.isDemo ? "Hentikan Demo" : "Tes Demo ke Jam");
         String rawStr = NavState.rawMapsNotif.isEmpty() ? "(belum ada notifikasi Google Maps masuk)" : NavState.rawMapsNotif;
         rawNotifView.setText("Panah: " + (NavState.arrowDebug.isEmpty() ? NavState.direction : NavState.arrowDebug)
+                + " | Rute: " + NavState.routeProfileLabel
                 + "\n" + rawStr);
         String logs = NavState.getLogsText();
         logView.setText(logs.isEmpty() ? "Belum ada log. Tekan Sambungkan atau Buka Maps." : logs);
@@ -946,11 +886,11 @@ public class MainActivity extends Activity implements NavState.UiObserver {
 
     private void styleChip(TextView tv, boolean active) {
         if (active) {
-            tv.setBackground(roundRect(COL_DARK, 20, 0, 0));
+            tv.setBackground(roundRect(COL_DARK, 21, 0, 0));
             tv.setTextColor(COL_GOLD);
             tv.setTypeface(null, Typeface.BOLD);
         } else {
-            tv.setBackground(roundRect(COL_WHITE, 20, COL_BORDER, 1));
+            tv.setBackground(roundRect(COL_WHITE, 21, COL_BORDER, 1));
             tv.setTextColor(COL_TEXT_PRIMARY);
             tv.setTypeface(null, Typeface.BOLD);
         }
@@ -1015,7 +955,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         tv.setGravity(Gravity.CENTER);
         tv.setMaxLines(1);
         tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setPadding(dp(8), 0, dp(8), 0);
+        tv.setPadding(dp(10), 0, dp(10), 0);
         tv.setOnClickListener(v -> onClick.run());
         return tv;
     }
@@ -1150,7 +1090,7 @@ public class MainActivity extends Activity implements NavState.UiObserver {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    // ---------- Crisp Vector Canvas Icons (zero bitmap bloat) ----------
+    // ---------- Crisp Vector Canvas Icons ----------
 
     private static final class ChevronIconView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

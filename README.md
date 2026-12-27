@@ -1,55 +1,43 @@
 # HaydouMaps for Redmi Watch 4
 
-Aplikasi navigasi **Google Maps Turn-by-Turn + Peta Jalur Live** khusus untuk **Redmi Watch 4** (`lchz.watch.n65gl`, layar kotak AMOLED `390×450`, Xiaomi HyperOS / Vela) dan HP Android (non-root).
-
-## Fitur Utama
-- **Peta Jalan Live + Garis Rute (OSRM & OpenStreetMap)** lengkap dengan **ikon panah belokan, jarak, nama jalan, dan ETA** dari Google Maps (Bahasa Indonesia & Inggris).
-- **2 Mode Tampilan di Jam:** **`PETA + PANAH`** dan **`PANAH BESAR`** (1-tap untuk ganti tampilan saat berkendara motor/mobil).
-- **Tema Malam (Gelap — default) & Siang (Terang kontras tinggi)** yang tersinkronisasi antara jam dan HP.
-- **Tanpa Getar & Tanpa Suara** (`SENYAP`) + **Keep Screen On (`ON`)** agar layar jam tetap menyala saat berkendara.
-- **Koneksi Bluetooth Langsung (`Classic Bluetooth SPP V1` → `@system.interconnect`):** tanpa Notify for Xiaomi, tanpa server cloud, tanpa API key berbayar, tanpa Root HP.
+> **Navigasi Google Maps langsung di pergelangan tangan — khusus Redmi Watch 4.**  
+> Peta tajam penuh layar, garis rute biru *live*, panah belokan & ETA asli dari Google Maps, tanpa root HP, dan **layar HP boleh tetap mati di kantong**.
 
 ---
 
-## Struktur Proyek
-- `watch-poc/` — Hasil uji coba **Tahap 1 (PoC)** yang memverifikasi instalasi `.rpk`, `@system.interconnect`, `@system.file` (`writeArrayBuffer` → JPEG `<image>`), dan `@system.brightness` (`setKeepScreenOn`) langsung di Redmi Watch 4 firmware `2.2.83`.
-- `watch-app/` — Aplikasi jam **HaydouMaps** (`HaydouMaps.rpk`) khusus layar kotak `390×450` dengan margin rapi mengikuti kelengkungan bezel & ikon bulat `96×96`.
-- `android-bridge/` — Aplikasi pendamping **HaydouMaps Bridge** (`HaydouMapsBridge.apk`, Pure Java Android minimalis) untuk menyadap notifikasi Google Maps, melacak GPS, menghitung rute OSRM, merender peta OSM, dan mengirimnya langsung lewat Bluetooth SPP V1 ke Redmi Watch 4.
+## Kenapa HaydouMaps?
+
+Redmi Watch 4 hadir dengan layar AMOLED kotak yang lega, tetapi belum dibekali navigasi peta bawaan. **HaydouMaps** menghadirkan pengalaman navigasi modern ala smartwatch flagship langsung ke Redmi Watch 4 kamu — ringan, senyap, dan stabil untuk perjalanan motor maupun mobil sehari-hari.
+
+### Keunggulan Utama
+- **Peta Penuh Layar (`Full-Screen`) & Tajam**  
+  Tampilan bersih bergaya modern dengan pilihan **Mode Malam (*Dark*)** dan **Mode Siang (*Light*)** yang nyaman dilihat di bawah terik matahari maupun malam hari.
+- **100% Terhubung ke Google Maps Asli**  
+  Pilih tujuan, rute motor, mobil, atau sepeda langsung dari aplikasi **Google Maps** favoritmu — panah belokan, jarak, nama jalan, dan estimasi waktu tiba (ETA) otomatis tampil di jam.
+- **Layar HP Boleh Mati di Kantong**  
+  Tidak menggunakan *screen mirroring* yang boros baterai dan mudah terganggu notifikasi. Cukup simpan HP di kantong atau tas, peta di jam tetap bergerak mulus mengikuti arah kendaraan.
+- **Fokus Berkendara — Senyap & Anti-Gangguan**  
+  Tanpa suara bising, tanpa getaran berulang, layar jam tetap menyala (*Always Awake*), dan tombol keluar **ketuk 2×** agar tidak tersentuh tak sengaja oleh lengan jaket.
+- **Ringan, Stabil, & Tanpa Biaya Tambahan**  
+  Koneksi langsung Bluetooth antara HP Android (non-root) dan Redmi Watch 4 — tanpa server berbayar, tanpa langganan, dan hemat memori jam untuk perjalanan jarak jauh.
 
 ---
 
-## Cara Build
+## Cara Pakai Singkat (3 Langkah)
 
-### 1. Build Aplikasi Jam (`HaydouMaps.rpk`)
-```powershell
-cd watch-app
-npm install
-npx aiot build
-```
-Output: `watch-app/dist/com.haydou.maps.debug.1.0.0.rpk` (atau `HaydouMaps.rpk`).
-
-### 2. Build Aplikasi HP (`HaydouMapsBridge.apk`)
-Membutuhkan JDK 21 + Android SDK Command-Line Tools (`platforms;android-35` & `build-tools;35.0.0`, tanpa Android Studio):
-```powershell
-cd android-bridge
-.\build.ps1
-```
-Output: `android-bridge/dist/HaydouMapsBridge.apk`.
+1. **Sambungkan Jam**  
+   Buka **HaydouMaps Bridge** di HP lalu ketuk **Sambungkan** — aplikasi peta otomatis terbuka di Redmi Watch 4.
+2. **Pilih Tujuan di Google Maps**  
+   Ketuk **Buka Maps**, cari tujuanmu, lalu tekan **Bagikan (*Share*) → HaydouMaps** (1 kali ketuk untuk memunculkan garis biru rute).
+3. **Mulai Perjalanan**  
+   Pilih mode **Motor / Mobil** lalu tekan **Mulai** di Google Maps. Simpan HP di kantong, dan ikuti peta + panah belokan langsung dari pergelangan tanganmu.
 
 ---
 
-## Cara Pasang & Pakai
-1. **Pasang `HaydouMaps.rpk` ke Redmi Watch 4** (cukup sekali saat install/update):
-   - Via **Gadgetbridge** → kartu Redmi Watch 4 → `⋮` → **File Installer** → pilih `HaydouMaps.rpk` → **Install**.
-   - *(Pastikan sisa slot memori watchface lega agar tidak terkena `status=3`.)*
-2. **Pasang `HaydouMapsBridge.apk` di HP Android**:
-   - Matikan screen mirroring sementara jika aktif, lalu install `HaydouMapsBridge.apk` dari File Manager HP.
-3. **Konfigurasi Sekali di `HaydouMaps Bridge`:**
-   - Pilih **`Redmi Watch 4`** pada daftar perangkat Bluetooth paired.
-   - Masukkan **Auth Key** 32 karakter hex milik jam kamu *(tersimpan lokal di HP saja, tidak pernah dikirim ke internet)*.
-   - Berikan izin **Notifikasi Google Maps**, **Bluetooth & Lokasi GPS**, dan atur **Baterai Tidak Dibatasi**.
-4. **Penggunaan Saat Berkendara:**
-   - Jeda sementara **Mi Fitness / Gadgetbridge** agar Bluetooth tidak rebutan.
-   - Buka **HaydouMaps Bridge** → tekan **`SAMBUNGKAN JAM`** (aplikasi `HaydouMaps` otomatis terbuka di Redmi Watch 4!).
-   - Ketik tujuan lalu tekan **`MULAI PETA + GOOGLE MAPS`** *(atau Share tujuan dari Google Maps → HaydouMaps Bridge, atau tekan **`TES DEMO KE JAM`** untuk simulasi di rumah)*.
-   - Setelah sampai tujuan, tekan **`PUTUSKAN`** di HaydouMaps Bridge → nyalakan lagi **Mi Fitness** seperti biasa.
+## Kompatibilitas
+- **Smartwatch:** Redmi Watch 4 (layar AMOLED `390×450`, Xiaomi HyperOS / Vela)
+- **Smartphone:** Android 8.0+ (standar non-root) dengan aplikasi **Google Maps**
+
+---
+
+*Dibuat untuk pengendara motor & mobil yang ingin navigasi praktis, rapi, dan aman langsung dari Redmi Watch 4.*

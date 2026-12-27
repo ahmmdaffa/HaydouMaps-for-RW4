@@ -2,9 +2,8 @@
   <div class="root" style="background-color: {{ bgRoot }};">
     <!-- ==================== VIEW 1: FULL-SCREEN MAP + FLOATING HUD ==================== -->
     <stack class="map-stack" if="{{ viewMode === 'map' }}">
-      <!-- Layer 0: Full-Screen Map Background (390x450) -->
-      <image class="map-full" src="{{ mapSrc }}" if="{{ mapSrc }}"></image>
-      <div class="map-empty" if="{{ !mapSrc }}" style="background-color: {{ bgRoot }};">
+      <!-- Layer 0 (permanent bottom): Empty State -->
+      <div class="map-empty" show="{{ !hasMap }}" style="background-color: {{ bgRoot }};">
         <div class="empty-pill" style="background-color: {{ bgBadge }};">
           <text class="empty-pill-txt" style="color: {{ txtBadge }};">{{ statusLong }}</text>
         </div>
@@ -12,29 +11,29 @@
         <text class="ph-sub" style="color: {{ txtSub }};">{{ phSub }}</text>
       </div>
 
-      <!-- Layer 1: Floating Top & Bottom HUD Overlay -->
-      <div class="hud-overlay">
-        <!-- Top Floating Bar -->
-        <div class="top-bar" style="background-color: {{ topScrim }};">
-          <div class="circle-btn" onclick="exitApp">
-            <image class="top-ic" src="/common/ic_close.png"></image>
-          </div>
-          <div class="top-center">
-            <text class="clock-txt" style="color: {{ txtTopClock }};">{{ clockText }}</text>
-            <text class="top-eta-txt" style="color: {{ txtTopEta }};">{{ topEtaText }}</text>
-          </div>
-          <div class="circle-btn" onclick="toggleTheme">
-            <image class="top-ic" src="/common/ic_theme.png"></image>
-          </div>
-        </div>
+      <!-- Layer 1 (permanent below HUD — uses show, NEVER if, so LVGL z-order never moves on top!) -->
+      <image class="map-full" src="{{ mapSrc }}" show="{{ hasMap }}"></image>
 
-        <!-- Bottom Floating Turn HUD -->
-        <div class="bot-bar" style="background-color: {{ botScrim }};" onclick="switchView">
-          <image class="bot-arrow" src="{{ arrowSrc }}"></image>
-          <div class="bot-text-col">
-            <text class="bot-dist" style="color: {{ txtBotDist }};">{{ distanceText }}</text>
-            <text class="bot-instr" style="color: {{ txtBotInstr }};">{{ instructionText }}</text>
-          </div>
+      <!-- Layer 2 (permanent top): Floating Top Bar -->
+      <div class="top-bar" style="background-color: {{ topScrim }};">
+        <div class="circle-btn" onclick="exitApp">
+          <image class="top-ic" src="/common/ic_close.png"></image>
+        </div>
+        <div class="top-center">
+          <text class="clock-txt" style="color: {{ txtTopClock }};">{{ clockText }}</text>
+          <text class="top-eta-txt" style="color: {{ txtTopEta }};">{{ topEtaText }}</text>
+        </div>
+        <div class="circle-btn" onclick="toggleTheme">
+          <image class="top-ic" src="/common/ic_theme.png"></image>
+        </div>
+      </div>
+
+      <!-- Layer 3 (permanent top): Floating Bottom Turn HUD -->
+      <div class="bot-bar" style="background-color: {{ botScrim }};" onclick="switchView">
+        <image class="bot-arrow" src="{{ arrowSrc }}"></image>
+        <div class="bot-text-col">
+          <text class="bot-dist" style="color: {{ txtBotDist }};">{{ distanceText }}</text>
+          <text class="bot-instr" style="color: {{ txtBotInstr }};">{{ instructionText }}</text>
         </div>
       </div>
     </stack>
@@ -161,6 +160,89 @@ function formatClockNow() {
   return (h < 10 ? '0' + h : '' + h) + ':' + (m < 10 ? '0' + m : '' + m)
 }
 
+/**
+ * Standalone 20-slot ring-buffer writer (hm_0.jpg .. hm_19.jpg).
+ * - Keeps AT MOST 2 files (~11 KB total) on watch flash at any time by deleting the slot from 2 frames ago!
+ * - Cycles across 20 slot names (> LVGL's 16-entry LRU cache) so LVGL ALWAYS decodes fresh pixels and never hits stale cache!
+ * - Kept outside commitMapImage so async callbacks NEVER retain the Base64 string in QuickJS RAM!
+ */
+const RING_SLOTS = 20
+
+function writeSlotBuffer(vm, slot, bytes, frameId) {
+  const slotUri = 'internal://files/hm_' + slot + '.jpg'
+  const evictSlot = (slot + RING_SLOTS - 2) % RING_SLOTS
+  const evictUri = 'internal://files/hm_' + evictSlot + '.jpg'
+  let buf = bytes
+  const guardTimer = setTimeout(function() {
+    vm.writingMap = false
+  }, 1500)
+
+  const doWrite = function() {
+    try {
+      file.writeArrayBuffer({
+        uri: slotUri,
+        buffer: buf,
+        position: 0,
+        success: function() {
+          clearTimeout(guardTimer)
+          buf = null
+          vm.writingMap = false
+          vm.lastMapUri = slotUri
+          vm.mapSrc = slotUri
+          vm.hasMap = true
+          vm.sendToPhone({ t: 'ack', id: frameId })
+          // Safely delete the slot from 2 frames ago (no longer displayed by LVGL!)
+          if (typeof file.delete === 'function' && evictUri !== slotUri) {
+            try {
+              file.delete({ uri: evictUri, success: function() {}, fail: function() {} })
+            } catch (e) {}
+          }
+        },
+        fail: function() {
+          clearTimeout(guardTimer)
+          buf = null
+          vm.writingMap = false
+          vm.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+        }
+      })
+    } catch (e) {
+      clearTimeout(guardTimer)
+      buf = null
+      vm.writingMap = false
+      vm.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+    }
+  }
+
+  // Ensure target slot does not exist before writing (guarantees zero trailing bytes)
+  if (typeof file.delete === 'function') {
+    try {
+      file.delete({
+        uri: slotUri,
+        success: doWrite,
+        fail: doWrite
+      })
+      return
+    } catch (e) {}
+  }
+  doWrite()
+}
+
+/** One-time gentle cleanup of any leftover hm_20..hm_160.jpg from older versions to free watch flash. */
+function sweepLegacyTempFiles(idx, maxIdx) {
+  if (idx > maxIdx || typeof file.delete !== 'function') return
+  try {
+    file.delete({
+      uri: 'internal://files/hm_' + idx + '.jpg',
+      success: function() {
+        setTimeout(function() { sweepLegacyTempFiles(idx + 1, maxIdx) }, 30)
+      },
+      fail: function() {
+        setTimeout(function() { sweepLegacyTempFiles(idx + 1, maxIdx) }, 12)
+      }
+    })
+  } catch (e) {}
+}
+
 export default {
   private: {
     viewMode: 'map',
@@ -179,10 +261,12 @@ export default {
     topEtaText: 'Siap · Senyap',
     statusLong: 'SIAP · SENYAP',
     phTitle: 'HaydouMaps',
-    phSub: 'Buka HaydouMaps di HP lalu ketuk Buka Maps',
+    phSub: 'Buka Google Maps di HP (Share untuk garis biru)',
 
     // Live map JPEG state
-    mapSrc: '',
+    hasMap: false,
+    writingMap: false,
+    mapSrc: '/common/idle.png',
     lastMapUri: '',
     mapSeq: 1,
     rxMapId: -1,
@@ -193,6 +277,8 @@ export default {
     // Handles
     conn: null,
     clockTimer: null,
+    clockTicks: 0,
+    exitArmedUntil: 0,
 
     // Dynamic palette (default: Malam / Gelap)
     bgRoot: '#090d14',
@@ -223,6 +309,7 @@ export default {
     this.updateClock()
     this.applyThemePalette()
     this.initInterconnect()
+    setTimeout(function() { sweepLegacyTempFiles(20, 160) }, 1500)
   },
 
   onShow() {
@@ -231,6 +318,11 @@ export default {
       const self = this
       this.clockTimer = setInterval(function() {
         self.updateClock()
+        self.clockTicks = self.clockTicks + 1
+        // Re-assert KeepScreenOn every 30s so Vela firmware sleep watchdog doesn't dim screen mid-ride
+        if (self.keepOn && (self.clockTicks % 2 === 0)) {
+          self.applyKeepScreenOn(true)
+        }
       }, 15000)
     }
     this.applyKeepScreenOn(true)
@@ -276,6 +368,19 @@ export default {
   },
 
   exitApp() {
+    const now = Date.now()
+    if (now > this.exitArmedUntil) {
+      this.exitArmedUntil = now + 2600
+      const prevEta = this.topEtaText
+      this.topEtaText = 'Ketuk X lagi untuk keluar'
+      const self = this
+      setTimeout(function() {
+        if (self.topEtaText === 'Ketuk X lagi untuk keluar') {
+          self.topEtaText = self.etaText ? self.etaText : prevEta
+        }
+      }, 2600)
+      return
+    }
     try {
       this.applyKeepScreenOn(false)
       if (app && typeof app.terminate === 'function') {
@@ -386,25 +491,36 @@ export default {
     if (msg.t === 'nav') {
       this.applyNav(msg)
     } else if (msg.t === 'ms') {
+      if (this.writingMap) {
+        // Busy writing previous frame to flash; drop incoming frame cleanly without allocating RAM
+        this.rxMapId = -1
+        this.rxMapChunks = null
+        return
+      }
       this.rxMapId = msg.id
       this.rxMapTotal = msg.n || 0
       this.rxMapChunks = new Array(this.rxMapTotal)
       this.rxMapCount = 0
-      if (!this.mapSrc) {
+      if (!this.hasMap) {
         this.phTitle = 'Memuat Peta...'
         this.phSub = 'Menerima gambar dari HP...'
       }
     } else if (msg.t === 'mc') {
-      if (msg.id === this.rxMapId && this.rxMapChunks && typeof msg.i === 'number' && typeof msg.b === 'string') {
+      if (!this.writingMap && msg.id === this.rxMapId && this.rxMapChunks && typeof msg.i === 'number' && typeof msg.b === 'string') {
         if (!this.rxMapChunks[msg.i]) {
           this.rxMapCount = this.rxMapCount + 1
         }
         this.rxMapChunks[msg.i] = msg.b
       }
     } else if (msg.t === 'me') {
-      if (msg.id === this.rxMapId && this.rxMapChunks && this.rxMapTotal > 0 && this.rxMapCount >= this.rxMapTotal) {
-        this.commitMapImage(this.rxMapChunks.join(''), msg.id)
+      if (!this.writingMap && msg.id === this.rxMapId && this.rxMapChunks && this.rxMapTotal > 0 && this.rxMapCount >= this.rxMapTotal) {
+        const joined = this.rxMapChunks.join('')
+        this.rxMapChunks = null
+        this.rxMapCount = 0
+        this.commitMapImage(joined, msg.id)
       } else {
+        this.rxMapChunks = null
+        this.rxMapCount = 0
         this.sendToPhone({ t: 'ack', id: msg.id, drop: 1 })
       }
     } else if (msg.t === 'theme') {
@@ -420,9 +536,10 @@ export default {
       this.etaText = ''
       this.topEtaText = 'Siap · Senyap'
       this.statusLong = 'SIAP · SENYAP'
-      this.mapSrc = ''
+      this.hasMap = false
+      this.mapSrc = '/common/idle.png'
       this.phTitle = 'HaydouMaps'
-      this.phSub = 'Buka HaydouMaps di HP lalu ketuk Buka Maps'
+      this.phSub = 'Buka Google Maps di HP (Share untuk garis biru)'
       this.applyThemePalette()
     }
   },
@@ -445,36 +562,22 @@ export default {
   },
 
   commitMapImage(b64, frameId) {
-    const self = this
+    if (this.writingMap) {
+      this.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+      return
+    }
     try {
       const bytes = b64ToUint8Fast(b64)
       if (!bytes || bytes.length < 100) {
         this.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
         return
       }
-      const seq = this.mapSeq
-      this.mapSeq = seq + 1
-      const prevUri = this.lastMapUri
-      const uri = 'internal://files/hm_' + seq + '.jpg'
-      file.writeArrayBuffer({
-        uri: uri,
-        buffer: bytes,
-        position: 0,
-        success: function() {
-          self.lastMapUri = uri
-          self.mapSrc = uri
-          self.sendToPhone({ t: 'ack', id: frameId })
-          if (prevUri && prevUri !== uri && typeof file.delete === 'function') {
-            try {
-              file.delete({ uri: prevUri, success: function() {}, fail: function() {} })
-            } catch (e) {}
-          }
-        },
-        fail: function() {
-          self.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
-        }
-      })
+      this.writingMap = true
+      const slot = this.mapSeq % RING_SLOTS
+      this.mapSeq = (this.mapSeq + 1) % 30000
+      writeSlotBuffer(this, slot, bytes, frameId)
     } catch (e) {
+      this.writingMap = false
       this.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
     }
   }
@@ -540,16 +643,10 @@ export default {
   line-height: 24px;
 }
 
-.hud-overlay {
-  width: 390px;
-  height: 450px;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
 .top-bar {
   width: 390px;
   height: 108px;
+  margin-top: 0px;
   padding-top: 26px;
   padding-left: 34px;
   padding-right: 34px;
@@ -599,6 +696,7 @@ export default {
 .bot-bar {
   width: 390px;
   height: 112px;
+  margin-top: 338px;
   padding-top: 10px;
   padding-bottom: 24px;
   padding-left: 44px;

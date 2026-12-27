@@ -70,7 +70,24 @@ public final class WatchSession implements Closeable {
                 byte[] payload = frame.payload;
                 if (frame.dataType == 1) {
                     if (rxKey == null) continue;
-                    payload = Crypto.open(rxKey, Crypto.nonce(rxPrefix, 0), payload);
+                    byte[] opened = null;
+                    // Format A: 2-byte little-endian counter prefix + AES-CCM sealed payload
+                    if (payload.length >= 6) {
+                        int rxCnt = (payload[0] & 0xff) | ((payload[1] & 0xff) << 8);
+                        try {
+                            opened = Crypto.open(rxKey, Crypto.nonce(rxPrefix, rxCnt),
+                                    Arrays.copyOfRange(payload, 2, payload.length));
+                        } catch (GeneralSecurityException ignored) {}
+                    }
+                    // Format B: raw AES-CCM sealed payload with counter 0
+                    if (opened == null) {
+                        try {
+                            opened = Crypto.open(rxKey, Crypto.nonce(rxPrefix, 0), payload);
+                        } catch (GeneralSecurityException ignored) {}
+                    }
+                    // Never drop the Bluetooth session on an unexpected encrypted watch packet
+                    if (opened == null) continue;
+                    payload = opened;
                 }
                 Proto.Message cmd;
                 try {
@@ -82,8 +99,8 @@ public final class WatchSession implements Closeable {
                 long mod = cmd.number(1, -1);
                 long sub = cmd.number(2, -1);
 
-                // Intercept incoming interconnect message from watch app (module 20, sub 8)
-                if (mod == 20 && sub == 8) {
+                // Intercept incoming interconnect message from watch app (module 20, sub 8 or 9)
+                if (mod == 20 && (sub == 8 || sub == 9)) {
                     try {
                         Proto.Message rpk = cmd.message(22);
                         Proto.Message msg = rpk.message(9);
