@@ -1,89 +1,71 @@
 <template>
   <div class="root" style="background-color: {{ bgRoot }};">
-    <!-- ==================== VIEW 1: PETA + PANAH ==================== -->
-    <div class="view" if="{{ viewMode === 'map' }}">
-      <!-- Top Turn Banner (316x76, safe inside curved top corners) -->
-      <div class="hud" style="background-color: {{ bgHud }};" onclick="switchView">
-        <div class="hud-icon-box" style="background-color: {{ bgArrowBox }};">
-          <image class="hud-arrow" src="{{ arrowSrc }}"></image>
+    <!-- ==================== VIEW 1: FULL-SCREEN MAP + FLOATING HUD ==================== -->
+    <stack class="map-stack" if="{{ viewMode === 'map' }}">
+      <!-- Layer 0: Full-Screen Map Background (390x450) -->
+      <image class="map-full" src="{{ mapSrc }}" if="{{ mapSrc }}"></image>
+      <div class="map-empty" if="{{ !mapSrc }}" style="background-color: {{ bgRoot }};">
+        <div class="empty-pill" style="background-color: {{ bgBadge }};">
+          <text class="empty-pill-txt" style="color: {{ txtBadge }};">{{ statusLong }}</text>
         </div>
-        <div class="hud-text-col">
-          <div class="hud-top-row">
-            <text class="hud-dist" style="color: {{ txtMain }};">{{ distanceText }}</text>
-            <div class="status-badge" style="background-color: {{ bgBadge }};">
-              <text class="status-badge-txt" style="color: {{ txtBadge }};">{{ statusBadge }}</text>
-            </div>
+        <text class="ph-title" style="color: {{ txtAccent }};">{{ phTitle }}</text>
+        <text class="ph-sub" style="color: {{ txtSub }};">{{ phSub }}</text>
+      </div>
+
+      <!-- Layer 1: Floating Top & Bottom HUD Overlay -->
+      <div class="hud-overlay">
+        <!-- Top Floating Bar -->
+        <div class="top-bar" style="background-color: {{ topScrim }};">
+          <div class="circle-btn" onclick="exitApp">
+            <image class="top-ic" src="/common/ic_close.png"></image>
           </div>
-          <text class="hud-instr" style="color: {{ txtInstr }};">{{ instructionText }}</text>
+          <div class="top-center">
+            <text class="clock-txt" style="color: {{ txtTopClock }};">{{ clockText }}</text>
+            <text class="top-eta-txt" style="color: {{ txtTopEta }};">{{ topEtaText }}</text>
+          </div>
+          <div class="circle-btn" onclick="toggleTheme">
+            <image class="top-ic" src="/common/ic_theme.png"></image>
+          </div>
         </div>
-      </div>
 
-      <!-- Center Live Map Viewport (346x194, widest flat section of 390x450) -->
-      <div class="map-frame" style="background-color: {{ bgMap }};">
-        <image class="map-img" src="{{ mapSrc }}" if="{{ mapSrc }}"></image>
-        <div class="map-placeholder" if="{{ !mapSrc }}">
-          <text class="ph-title" style="color: {{ txtAccent }};">{{ phTitle }}</text>
-          <text class="ph-sub" style="color: {{ txtSub }};">{{ phSub }}</text>
+        <!-- Bottom Floating Turn HUD -->
+        <div class="bot-bar" style="background-color: {{ botScrim }};" onclick="switchView">
+          <image class="bot-arrow" src="{{ arrowSrc }}"></image>
+          <div class="bot-text-col">
+            <text class="bot-dist" style="color: {{ txtBotDist }};">{{ distanceText }}</text>
+            <text class="bot-instr" style="color: {{ txtBotInstr }};">{{ instructionText }}</text>
+          </div>
         </div>
       </div>
-
-      <!-- ETA Strip (316x34) -->
-      <div class="eta-bar" style="background-color: {{ bgEta }};">
-        <text class="eta-txt" style="color: {{ txtEta }};">{{ etaText ? etaText : subHint }}</text>
-      </div>
-
-      <!-- Bottom Controls (296x46, safe inside curved bottom corners) -->
-      <div class="ctrl-row">
-        <div class="ctrl-btn-wide" style="background-color: {{ bgBtnMode }};" onclick="switchView">
-          <text class="ctrl-txt" style="color: {{ txtBtnMode }};">ARAH</text>
-        </div>
-        <div class="ctrl-btn-wide" style="background-color: {{ bgBtnTheme }};" onclick="toggleTheme">
-          <text class="ctrl-txt" style="color: {{ txtBtnTheme }};">{{ isDay ? 'SIANG' : 'MALAM' }}</text>
-        </div>
-        <div class="ctrl-btn-sm" style="background-color: {{ keepOn ? bgBtnOn : bgBtnOff }};" onclick="toggleAwake">
-          <text class="ctrl-txt-sm" style="color: {{ keepOn ? txtBtnOn : txtBtnOff }};">{{ keepOn ? 'ON' : 'OFF' }}</text>
-        </div>
-      </div>
-    </div>
+    </stack>
 
     <!-- ==================== VIEW 2: PANAH BESAR ==================== -->
-    <div class="view" if="{{ viewMode === 'arrow' }}">
-      <!-- Status Pill -->
+    <div class="view" if="{{ viewMode === 'arrow' }}" style="background-color: {{ bgRoot }};">
       <div class="big-pill" style="background-color: {{ bgBadge }};">
         <text class="big-pill-txt" style="color: {{ txtBadge }};">{{ statusLong }}</text>
       </div>
 
-      <!-- Giant Turn Arrow -->
       <div class="big-arrow-box" style="background-color: {{ bgArrowBox }};" onclick="switchView">
         <image class="big-arrow-img" src="{{ arrowSrc }}"></image>
       </div>
 
-      <!-- Distance -->
       <text class="big-dist" style="color: {{ txtBigMain }};">{{ distanceText }}</text>
-
-      <!-- Maneuver Label -->
       <text class="big-dir-label" style="color: {{ txtAccent }};">{{ dirLabel }}</text>
 
-      <!-- Street / Instruction -->
       <div class="big-instr-box">
         <text class="big-instr" style="color: {{ txtBigInstr }};">{{ instructionText }}</text>
       </div>
 
-      <!-- ETA Strip -->
-      <div class="eta-bar" style="background-color: {{ bgEta }};">
-        <text class="eta-txt" style="color: {{ txtEta }};">{{ etaText ? etaText : subHint }}</text>
+      <div class="big-eta-bar" style="background-color: {{ bgEta }};">
+        <text class="big-eta-txt" style="color: {{ txtEta }};">{{ topEtaText }}</text>
       </div>
 
-      <!-- Bottom Controls -->
       <div class="ctrl-row">
         <div class="ctrl-btn-wide" style="background-color: {{ bgBtnMode }};" onclick="switchView">
           <text class="ctrl-txt" style="color: {{ txtBtnMode }};">PETA</text>
         </div>
-        <div class="ctrl-btn-wide" style="background-color: {{ bgBtnTheme }};" onclick="toggleTheme">
-          <text class="ctrl-txt" style="color: {{ txtBtnTheme }};">{{ isDay ? 'SIANG' : 'MALAM' }}</text>
-        </div>
-        <div class="ctrl-btn-sm" style="background-color: {{ keepOn ? bgBtnOn : bgBtnOff }};" onclick="toggleAwake">
-          <text class="ctrl-txt-sm" style="color: {{ keepOn ? txtBtnOn : txtBtnOff }};">{{ keepOn ? 'ON' : 'OFF' }}</text>
+        <div class="ctrl-btn-wide" style="background-color: {{ keepOn ? bgBtnOn : bgBtnOff }};" onclick="toggleAwake">
+          <text class="ctrl-txt" style="color: {{ keepOn ? txtBtnOn : txtBtnOff }};">{{ keepOn ? 'AWAKE ON' : 'AWAKE OFF' }}</text>
         </div>
       </div>
     </div>
@@ -94,6 +76,7 @@
 import interconnect from '@system.interconnect'
 import file from '@system.file'
 import brightness from '@system.brightness'
+import app from '@system.app'
 
 const ICON_MAP = {
   STRAIGHT: '/common/straight.png',
@@ -124,23 +107,32 @@ const DIR_LABEL = {
 }
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const B64_LUT = new Int8Array(128)
+for (let i = 0; i < 128; i++) B64_LUT[i] = -1
+for (let i = 0; i < B64_CHARS.length; i++) B64_LUT[B64_CHARS.charCodeAt(i)] = i
 
-function b64ToUint8(b64) {
-  const clean = b64.replace(/[^A-Za-z0-9+/]/g, '')
-  const outLen = (clean.length * 3) >> 2
+function b64ToUint8Fast(b64) {
+  const len = b64.length
+  let end = len
+  while (end > 0 && b64.charCodeAt(end - 1) === 61) end--
+  const outLen = (end * 3) >> 2
   const out = new Uint8Array(outLen)
   let p = 0
-  for (let i = 0; i < clean.length; i += 4) {
-    const c0 = B64_CHARS.indexOf(clean.charAt(i))
-    const c1 = B64_CHARS.indexOf(clean.charAt(i + 1))
-    const c2 = i + 2 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 2)) : 0
-    const c3 = i + 3 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 3)) : 0
-    const trip = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
-    if (p < outLen) out[p++] = (trip >> 16) & 0xff
-    if (p < outLen) out[p++] = (trip >> 8) & 0xff
-    if (p < outLen) out[p++] = trip & 0xff
+  let acc = 0
+  let bits = 0
+  for (let i = 0; i < end; i++) {
+    const code = b64.charCodeAt(i)
+    if (code >= 128) continue
+    const val = B64_LUT[code]
+    if (val < 0) continue
+    acc = (acc << 6) | val
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      if (p < outLen) out[p++] = (acc >> bits) & 0xff
+    }
   }
-  return out
+  return p === outLen ? out : out.subarray(0, p)
 }
 
 function parseJsonSafe(raw) {
@@ -162,6 +154,13 @@ function parseJsonSafe(raw) {
   }
 }
 
+function formatClockNow() {
+  const d = new Date()
+  const h = d.getHours()
+  const m = d.getMinutes()
+  return (h < 10 ? '0' + h : '' + h) + ':' + (m < 10 ? '0' + m : '' + m)
+}
+
 export default {
   private: {
     viewMode: 'map',
@@ -170,39 +169,43 @@ export default {
     isLive: false,
     isDemo: false,
 
-    // Navigation display state
+    // Clock & navigation state
+    clockText: '00:00',
     arrowSrc: '/common/idle.png',
     dirLabel: 'Siap',
     distanceText: 'HaydouMaps',
-    instructionText: 'Buka HaydouMaps Bridge di HP',
+    instructionText: 'Ketuk Buka Maps di HP',
     etaText: '',
-    subHint: 'Menunggu koneksi Bluetooth...',
-    statusBadge: 'SIAP',
+    topEtaText: 'Siap · Senyap',
     statusLong: 'SIAP · SENYAP',
     phTitle: 'HaydouMaps',
-    phSub: 'Sambungkan dari HaydouMaps Bridge di HP',
+    phSub: 'Buka HaydouMaps di HP lalu ketuk Buka Maps',
 
     // Live map JPEG state
     mapSrc: '',
-    mapSlot: 0,
+    lastMapUri: '',
+    mapSeq: 1,
     rxMapId: -1,
     rxMapTotal: 0,
     rxMapChunks: null,
     rxMapCount: 0,
 
-    // Interconnect handle
+    // Handles
     conn: null,
+    clockTimer: null,
 
     // Dynamic palette (default: Malam / Gelap)
-    bgRoot: '#070b11',
-    bgHud: '#0e1928',
-    bgArrowBox: '#0ea5e9',
-    bgMap: '#0c1320',
-    bgEta: '#101a28',
-    bgBadge: '#172334',
-    txtBadge: '#93c5fd',
-    txtMain: '#f8fafc',
-    txtInstr: '#bae6fd',
+    bgRoot: '#090d14',
+    topScrim: 'rgba(10, 15, 24, 0.56)',
+    botScrim: 'rgba(10, 15, 24, 0.78)',
+    txtTopClock: '#ffffff',
+    txtTopEta: '#38bdf8',
+    txtBotDist: '#ffffff',
+    txtBotInstr: '#cbd5e1',
+    bgArrowBox: '#0284c7',
+    bgEta: '#111a28',
+    bgBadge: '#1a2434',
+    txtBadge: '#94a3b8',
     txtBigMain: '#f8fafc',
     txtBigInstr: '#bae6fd',
     txtAccent: '#38bdf8',
@@ -210,8 +213,6 @@ export default {
     txtEta: '#cbd5e1',
     bgBtnMode: '#0c3654',
     txtBtnMode: '#38bdf8',
-    bgBtnTheme: '#172233',
-    txtBtnTheme: '#cbd5e1',
     bgBtnOn: '#103424',
     txtBtnOn: '#4ade80',
     bgBtnOff: '#1c2432',
@@ -219,11 +220,19 @@ export default {
   },
 
   onInit() {
+    this.updateClock()
     this.applyThemePalette()
     this.initInterconnect()
   },
 
   onShow() {
+    this.updateClock()
+    if (!this.clockTimer) {
+      const self = this
+      this.clockTimer = setInterval(function() {
+        self.updateClock()
+      }, 15000)
+    }
     this.applyKeepScreenOn(true)
     this.initInterconnect()
     this.sendToPhone({ t: 'hello', day: this.isDay ? 1 : 0 })
@@ -234,7 +243,15 @@ export default {
   },
 
   onDestroy() {
+    if (this.clockTimer) {
+      clearInterval(this.clockTimer)
+      this.clockTimer = null
+    }
     this.applyKeepScreenOn(false)
+  },
+
+  updateClock() {
+    this.clockText = formatClockNow()
   },
 
   applyKeepScreenOn(enable) {
@@ -258,6 +275,17 @@ export default {
     this.viewMode = (this.viewMode === 'map') ? 'arrow' : 'map'
   },
 
+  exitApp() {
+    try {
+      this.applyKeepScreenOn(false)
+      if (app && typeof app.terminate === 'function') {
+        app.terminate()
+      } else if (this.$app && typeof this.$app.exit === 'function') {
+        this.$app.exit()
+      }
+    } catch (e) {}
+  },
+
   toggleTheme() {
     this.isDay = !this.isDay
     this.applyThemePalette()
@@ -266,15 +294,17 @@ export default {
 
   applyThemePalette() {
     if (this.isDay) {
-      this.bgRoot = '#eef3f8'
-      this.bgHud = this.isLive ? '#0f4c81' : (this.isDemo ? '#1d4ed8' : '#1e3a5f')
+      this.bgRoot = '#e8eef5'
+      this.topScrim = 'rgba(15, 23, 42, 0.50)'
+      this.botScrim = 'rgba(15, 23, 42, 0.78)'
+      this.txtTopClock = '#ffffff'
+      this.txtTopEta = '#7dd3fc'
+      this.txtBotDist = '#ffffff'
+      this.txtBotInstr = '#e2e8f0'
       this.bgArrowBox = '#0f4c81'
-      this.bgMap = '#dce4ee'
       this.bgEta = '#ffffff'
       this.bgBadge = this.isLive ? '#15803d' : (this.isDemo ? '#0369a1' : '#334155')
       this.txtBadge = '#ffffff'
-      this.txtMain = '#ffffff'
-      this.txtInstr = '#e0f2fe'
       this.txtBigMain = '#0f172a'
       this.txtBigInstr = '#1e3a8a'
       this.txtAccent = '#0f4c81'
@@ -282,22 +312,22 @@ export default {
       this.txtEta = '#0f172a'
       this.bgBtnMode = '#0f4c81'
       this.txtBtnMode = '#ffffff'
-      this.bgBtnTheme = '#ffffff'
-      this.txtBtnTheme = '#0f172a'
       this.bgBtnOn = '#15803d'
       this.txtBtnOn = '#ffffff'
       this.bgBtnOff = '#cbd5e1'
       this.txtBtnOff = '#334155'
     } else {
-      this.bgRoot = '#070b11'
-      this.bgHud = this.isLive ? '#0b291e' : (this.isDemo ? '#0c253a' : '#101927')
+      this.bgRoot = '#090d14'
+      this.topScrim = 'rgba(8, 12, 20, 0.56)'
+      this.botScrim = 'rgba(8, 12, 20, 0.80)'
+      this.txtTopClock = '#ffffff'
+      this.txtTopEta = this.isLive ? '#38bdf8' : (this.isDemo ? '#7dd3fc' : '#94a3b8')
+      this.txtBotDist = '#ffffff'
+      this.txtBotInstr = '#cbd5e1'
       this.bgArrowBox = this.isLive ? '#059669' : '#0284c7'
-      this.bgMap = '#0c1320'
       this.bgEta = this.isLive ? '#0e241b' : '#111a28'
       this.bgBadge = this.isLive ? '#0f3d29' : (this.isDemo ? '#0e3652' : '#1a2434')
       this.txtBadge = this.isLive ? '#4ade80' : (this.isDemo ? '#38bdf8' : '#94a3b8')
-      this.txtMain = '#f8fafc'
-      this.txtInstr = this.isLive ? '#a7f3d0' : '#bae6fd'
       this.txtBigMain = '#f8fafc'
       this.txtBigInstr = this.isLive ? '#a7f3d0' : '#bae6fd'
       this.txtAccent = '#38bdf8'
@@ -305,8 +335,6 @@ export default {
       this.txtEta = this.isLive ? '#6ee7b7' : '#cbd5e1'
       this.bgBtnMode = '#0c3654'
       this.txtBtnMode = '#38bdf8'
-      this.bgBtnTheme = '#172233'
-      this.txtBtnTheme = '#cbd5e1'
       this.bgBtnOn = '#103424'
       this.txtBtnOn = '#4ade80'
       this.bgBtnOff = '#1c2432'
@@ -326,10 +354,14 @@ export default {
         self.handleIncoming(raw)
       }
       this.conn.onopen = function() {
-        self.subHint = 'Bluetooth terhubung'
+        if (!self.isLive && !self.isDemo) {
+          self.topEtaText = 'Terhubung · Siap'
+        }
       }
       this.conn.onclose = function() {
-        self.subHint = 'Koneksi terputus'
+        if (!self.isLive && !self.isDemo) {
+          self.topEtaText = 'Terputus'
+        }
       }
       this.conn.onerror = function() {}
     } catch (e) {}
@@ -354,13 +386,14 @@ export default {
     if (msg.t === 'nav') {
       this.applyNav(msg)
     } else if (msg.t === 'ms') {
-      // Start receiving a new chunked JPEG map
       this.rxMapId = msg.id
       this.rxMapTotal = msg.n || 0
-      this.rxMapChunks = []
+      this.rxMapChunks = new Array(this.rxMapTotal)
       this.rxMapCount = 0
-      this.phTitle = 'Memuat Peta...'
-      this.phSub = 'Menerima gambar jalur...'
+      if (!this.mapSrc) {
+        this.phTitle = 'Memuat Peta...'
+        this.phSub = 'Menerima gambar dari HP...'
+      }
     } else if (msg.t === 'mc') {
       if (msg.id === this.rxMapId && this.rxMapChunks && typeof msg.i === 'number' && typeof msg.b === 'string') {
         if (!this.rxMapChunks[msg.i]) {
@@ -370,7 +403,9 @@ export default {
       }
     } else if (msg.t === 'me') {
       if (msg.id === this.rxMapId && this.rxMapChunks && this.rxMapTotal > 0 && this.rxMapCount >= this.rxMapTotal) {
-        this.commitMapImage(this.rxMapChunks.join(''))
+        this.commitMapImage(this.rxMapChunks.join(''), msg.id)
+      } else {
+        this.sendToPhone({ t: 'ack', id: msg.id, drop: 1 })
       }
     } else if (msg.t === 'theme') {
       this.isDay = !!msg.day
@@ -379,15 +414,15 @@ export default {
       this.isLive = false
       this.isDemo = false
       this.arrowSrc = ICON_MAP.IDLE
+      this.dirLabel = 'Siap'
       this.distanceText = 'HaydouMaps'
       this.instructionText = 'Navigasi selesai'
       this.etaText = ''
-      this.subHint = 'Mulai rute di Google Maps / Bridge'
-      this.statusBadge = 'SIAP'
+      this.topEtaText = 'Siap · Senyap'
       this.statusLong = 'SIAP · SENYAP'
       this.mapSrc = ''
       this.phTitle = 'HaydouMaps'
-      this.phSub = 'Siap menerima rute baru'
+      this.phSub = 'Buka HaydouMaps di HP lalu ketuk Buka Maps'
       this.applyThemePalette()
     }
   },
@@ -401,7 +436,7 @@ export default {
     this.distanceText = msg.dist ? String(msg.dist) : (this.isLive ? 'Lurus' : 'HaydouMaps')
     this.instructionText = msg.instr ? String(msg.instr) : 'Ikuti jalur peta'
     this.etaText = msg.eta ? String(msg.eta) : ''
-    this.statusBadge = this.isDemo ? 'DEMO' : (this.isLive ? 'LIVE' : 'SIAP')
+    this.topEtaText = this.etaText ? this.etaText : (this.isDemo ? 'Mode Demo' : (this.isLive ? 'Navigasi Aktif' : 'Siap · Senyap'))
     this.statusLong = this.isDemo ? 'DEMO · SENYAP' : (this.isLive ? 'LIVE · SENYAP' : 'SIAP · SENYAP')
     if (msg.day === 0 || msg.day === 1) {
       this.isDay = (msg.day === 1)
@@ -409,23 +444,39 @@ export default {
     this.applyThemePalette()
   },
 
-  commitMapImage(b64) {
+  commitMapImage(b64, frameId) {
     const self = this
     try {
-      const bytes = b64ToUint8(b64)
-      if (!bytes || bytes.length < 100) return
-      this.mapSlot = (this.mapSlot + 1) % 2
-      const uri = 'internal://files/hmap_' + this.mapSlot + '.jpg'
+      const bytes = b64ToUint8Fast(b64)
+      if (!bytes || bytes.length < 100) {
+        this.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+        return
+      }
+      const seq = this.mapSeq
+      this.mapSeq = seq + 1
+      const prevUri = this.lastMapUri
+      const uri = 'internal://files/hm_' + seq + '.jpg'
       file.writeArrayBuffer({
         uri: uri,
         buffer: bytes,
         position: 0,
         success: function() {
+          self.lastMapUri = uri
           self.mapSrc = uri
+          self.sendToPhone({ t: 'ack', id: frameId })
+          if (prevUri && prevUri !== uri && typeof file.delete === 'function') {
+            try {
+              file.delete({ uri: prevUri, success: function() {}, fail: function() {} })
+            } catch (e) {}
+          }
         },
-        fail: function() {}
+        fail: function() {
+          self.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+        }
       })
-    } catch (e) {}
+    } catch (e) {
+      this.sendToPhone({ t: 'ack', id: frameId, drop: 1 })
+    }
   }
 }
 </script>
@@ -439,6 +490,152 @@ export default {
   justify-content: flex-start;
 }
 
+/* ===== VIEW 1: FULL-SCREEN MAP + FLOATING HUD ===== */
+.map-stack {
+  width: 390px;
+  height: 450px;
+}
+
+.map-full {
+  width: 390px;
+  height: 450px;
+}
+
+.map-empty {
+  width: 390px;
+  height: 450px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-left: 42px;
+  padding-right: 42px;
+}
+
+.empty-pill {
+  height: 28px;
+  border-radius: 14px;
+  padding-left: 14px;
+  padding-right: 14px;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.empty-pill-txt {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.ph-title {
+  font-size: 26px;
+  font-weight: bold;
+  margin-bottom: 8px;
+  text-align: center;
+}
+
+.ph-sub {
+  font-size: 17px;
+  text-align: center;
+  lines: 2;
+  line-height: 24px;
+}
+
+.hud-overlay {
+  width: 390px;
+  height: 450px;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.top-bar {
+  width: 390px;
+  height: 108px;
+  padding-top: 26px;
+  padding-left: 34px;
+  padding-right: 34px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.circle-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 25px;
+  background-color: rgba(148, 163, 184, 0.44);
+  justify-content: center;
+  align-items: center;
+}
+
+.top-ic {
+  width: 24px;
+  height: 24px;
+}
+
+.top-center {
+  width: 208px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.clock-txt {
+  font-size: 24px;
+  font-weight: bold;
+  lines: 1;
+  text-align: center;
+}
+
+.top-eta-txt {
+  width: 208px;
+  font-size: 17px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 2px;
+}
+
+.bot-bar {
+  width: 390px;
+  height: 112px;
+  padding-top: 10px;
+  padding-bottom: 24px;
+  padding-left: 44px;
+  padding-right: 44px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.bot-arrow {
+  width: 48px;
+  height: 48px;
+  margin-right: 12px;
+}
+
+.bot-text-col {
+  width: 242px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.bot-dist {
+  width: 242px;
+  font-size: 30px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.bot-instr {
+  width: 242px;
+  font-size: 17px;
+  lines: 1;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+/* ===== VIEW 2: BIG ARROW MODE ===== */
 .view {
   width: 390px;
   height: 450px;
@@ -448,167 +645,6 @@ export default {
   padding-top: 28px;
 }
 
-/* ===== TOP TURN HUD (316x76, safely inside curved top bezel) ===== */
-.hud {
-  width: 316px;
-  height: 76px;
-  border-radius: 22px;
-  flex-direction: row;
-  align-items: center;
-  padding-left: 12px;
-  padding-right: 12px;
-}
-
-.hud-icon-box {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  justify-content: center;
-  align-items: center;
-  margin-right: 10px;
-}
-
-.hud-arrow {
-  width: 40px;
-  height: 40px;
-}
-
-.hud-text-col {
-  width: 230px;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.hud-top-row {
-  width: 230px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.hud-dist {
-  font-size: 26px;
-  font-weight: bold;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-
-.status-badge {
-  height: 24px;
-  border-radius: 12px;
-  padding-left: 8px;
-  padding-right: 8px;
-  justify-content: center;
-  align-items: center;
-}
-
-.status-badge-txt {
-  font-size: 12px;
-  font-weight: bold;
-}
-
-.hud-instr {
-  width: 230px;
-  font-size: 16px;
-  font-weight: bold;
-  lines: 1;
-  text-overflow: ellipsis;
-  margin-top: 2px;
-}
-
-/* ===== CENTER MAP FRAME (346x194, widest flat region) ===== */
-.map-frame {
-  width: 346px;
-  height: 194px;
-  border-radius: 20px;
-  margin-top: 10px;
-  justify-content: center;
-  align-items: center;
-}
-
-.map-img {
-  width: 346px;
-  height: 194px;
-  border-radius: 20px;
-}
-
-.map-placeholder {
-  width: 300px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.ph-title {
-  font-size: 22px;
-  font-weight: bold;
-  margin-bottom: 6px;
-  text-align: center;
-}
-
-.ph-sub {
-  font-size: 16px;
-  text-align: center;
-  lines: 2;
-}
-
-/* ===== ETA BAR (316x34) ===== */
-.eta-bar {
-  width: 316px;
-  height: 34px;
-  border-radius: 17px;
-  margin-top: 10px;
-  padding-left: 12px;
-  padding-right: 12px;
-  justify-content: center;
-  align-items: center;
-}
-
-.eta-txt {
-  font-size: 16px;
-  font-weight: bold;
-  lines: 1;
-  text-overflow: ellipsis;
-  text-align: center;
-}
-
-/* ===== BOTTOM CONTROLS (296x46, safely inside curved bottom bezel) ===== */
-.ctrl-row {
-  width: 296px;
-  height: 46px;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 10px;
-}
-
-.ctrl-btn-wide {
-  width: 108px;
-  height: 44px;
-  border-radius: 22px;
-  justify-content: center;
-  align-items: center;
-}
-
-.ctrl-btn-sm {
-  width: 66px;
-  height: 44px;
-  border-radius: 22px;
-  justify-content: center;
-  align-items: center;
-}
-
-.ctrl-txt {
-  font-size: 15px;
-  font-weight: bold;
-}
-
-.ctrl-txt-sm {
-  font-size: 14px;
-  font-weight: bold;
-}
-
-/* ===== VIEW 2: BIG ARROW MODE ===== */
 .big-pill {
   height: 30px;
   border-radius: 15px;
@@ -624,23 +660,23 @@ export default {
 }
 
 .big-arrow-box {
-  width: 112px;
-  height: 112px;
+  width: 108px;
+  height: 108px;
   border-radius: 28px;
-  margin-top: 8px;
+  margin-top: 10px;
   justify-content: center;
   align-items: center;
 }
 
 .big-arrow-img {
-  width: 84px;
-  height: 84px;
+  width: 80px;
+  height: 80px;
 }
 
 .big-dist {
-  font-size: 40px;
+  font-size: 42px;
   font-weight: bold;
-  margin-top: 6px;
+  margin-top: 8px;
   lines: 1;
   text-align: center;
 }
@@ -655,7 +691,7 @@ export default {
 
 .big-instr-box {
   width: 324px;
-  height: 52px;
+  height: 54px;
   margin-top: 2px;
   justify-content: center;
   align-items: center;
@@ -665,11 +701,52 @@ export default {
 
 .big-instr {
   width: 308px;
-  font-size: 21px;
+  font-size: 20px;
   font-weight: bold;
-  line-height: 28px;
+  line-height: 26px;
   lines: 2;
   text-overflow: ellipsis;
   text-align: center;
+}
+
+.big-eta-bar {
+  width: 304px;
+  height: 36px;
+  border-radius: 18px;
+  margin-top: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  justify-content: center;
+  align-items: center;
+}
+
+.big-eta-txt {
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.ctrl-row {
+  width: 288px;
+  height: 46px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.ctrl-btn-wide {
+  width: 136px;
+  height: 44px;
+  border-radius: 22px;
+  justify-content: center;
+  align-items: center;
+}
+
+.ctrl-txt {
+  font-size: 15px;
+  font-weight: bold;
 }
 </style>

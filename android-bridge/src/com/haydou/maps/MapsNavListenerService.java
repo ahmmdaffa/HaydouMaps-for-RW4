@@ -69,9 +69,9 @@ public class MapsNavListenerService extends NotificationListenerService {
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
         if (sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) return;
-        if (!scanActive() && !NavState.isDemo) {
-            NavState.clearNav();
-            pushClearToBridge();
+        // Only clear nav text (KEEP routePoints & destPoint intact in case Google Maps just swapped notifications!)
+        if (!scanActive() && !NavState.isDemo && NavState.isLive) {
+            NavState.clearNavKeepRoute();
         }
     }
 
@@ -222,9 +222,11 @@ public class MapsNavListenerService extends NotificationListenerService {
         }
 
         String dbg = dir + " (" + source + ")";
+        String rawSummary = "T:" + extraTitle + " | X:" + extraText + " | S:" + extraSub;
+        NavState.rawMapsNotif = rawSummary;
         if (!dbg.equals(NavState.arrowDebug)) {
             NavState.arrowDebug = dbg;
-            NavState.addLog("Arah Maps: " + dir + " [" + source + "] " + dist + " · " + instr);
+            NavState.addLog("Google Maps -> " + dir + " [" + source + "] " + dist + " | " + instr + " | " + eta);
         }
 
         NavState.updateNav(true, false, dir, dist, instr, eta);

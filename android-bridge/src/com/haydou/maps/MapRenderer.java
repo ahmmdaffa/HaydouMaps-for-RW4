@@ -34,10 +34,10 @@ import java.util.regex.Pattern;
  * and Heading-Up OpenStreetMap JPEG renderer with vivid Google-blue route polyline for Redmi Watch 4.
  */
 public final class MapRenderer {
-    public static final int MAP_W = 240;
-    public static final int MAP_H = 136;
+    public static final int MAP_W = 195;
+    public static final int MAP_H = 225;
     private static final int TILE_SIZE = 256;
-    private static final String UA = "HaydouMaps/1.0.1 (RedmiWatch4; non-commercial)";
+    private static final String UA = "HaydouMaps/1.1.0 (RedmiWatch4; non-commercial)";
 
     private static final LruCache<String, Bitmap> TILE_CACHE = new LruCache<>(64);
 
@@ -220,16 +220,17 @@ public final class MapRenderer {
 
         Bitmap bmp = Bitmap.createBitmap(MAP_W, MAP_H, Bitmap.Config.RGB_565);
         Canvas canvas = new Canvas(bmp);
-        canvas.drawColor(isDayTheme ? Color.parseColor("#E2E8F0") : Color.parseColor("#0B1220"));
+        canvas.drawColor(isDayTheme ? Color.parseColor("#E2E8F0") : Color.parseColor("#14181F"));
 
-        int zoom = 16;
+        // Zoom 15 shows ~500m ahead so the blue route polyline & upcoming turns are clearly visible!
+        int zoom = 15;
         double worldSize = TILE_SIZE * (1 << zoom);
         double centerX = lonToWorldX(centerLon, worldSize);
         double centerY = latToWorldY(centerLat, worldSize);
 
-        // Anchor GPS marker near lower-center so more road ahead is visible
+        // Anchor GPS marker near lower-center so more road ahead is visible between top & bottom HUDs
         float anchorX = MAP_W / 2f;
-        float anchorY = MAP_H * 0.66f;
+        float anchorY = MAP_H * 0.62f;
         double originX = centerX - anchorX;
         double originY = centerY - anchorY;
 
@@ -243,12 +244,12 @@ public final class MapRenderer {
 
         Paint tilePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
         if (!isDayTheme) {
-            // Crisp dark-mode Google Maps Night Navigation matrix
+            // Desaturated neutral dark charcoal matrix (NO neon blue/purple tint!) so the blue route line pops!
             ColorMatrix darkCm = new ColorMatrix(new float[]{
-                    -0.84f, 0f,     0f,     0f, 224f,
-                     0f,   -0.82f,  0f,     0f, 230f,
-                     0f,    0f,    -0.74f,  0f, 240f,
-                     0f,    0f,     0f,     1f,   0f
+                    -0.25f, -0.50f, -0.10f, 0f, 224f,
+                    -0.25f, -0.50f, -0.10f, 0f, 228f,
+                    -0.25f, -0.50f, -0.10f, 0f, 234f,
+                     0f,     0f,     0f,    1f,   0f
             });
             tilePaint.setColorFilter(new ColorMatrixColorFilter(darkCm));
         }
@@ -285,43 +286,48 @@ public final class MapRenderer {
         // Draw vivid Google-Maps Blue Route Polyline!
         if (routePoints != null && routePoints.size() >= 2) {
             Path path = new Path();
-            boolean first = true;
-            for (LatLng pt : routePoints) {
+            // Connect current GPS dot to first route vertex if user is slightly inside a small residential alley (<250m)
+            LatLng p0 = routePoints.get(0);
+            if (distanceMeters(centerLat, centerLon, p0.lat, p0.lon) < 250.0) {
+                path.moveTo(anchorX, anchorY);
+                path.lineTo((float) (lonToWorldX(p0.lon, worldSize) - originX),
+                        (float) (latToWorldY(p0.lat, worldSize) - originY));
+            } else {
+                path.moveTo((float) (lonToWorldX(p0.lon, worldSize) - originX),
+                        (float) (latToWorldY(p0.lat, worldSize) - originY));
+            }
+            for (int i = 1; i < routePoints.size(); i++) {
+                LatLng pt = routePoints.get(i);
                 float sx = (float) (lonToWorldX(pt.lon, worldSize) - originX);
                 float sy = (float) (latToWorldY(pt.lat, worldSize) - originY);
-                if (first) {
-                    path.moveTo(sx, sy);
-                    first = false;
-                } else {
-                    path.lineTo(sx, sy);
-                }
+                path.lineTo(sx, sy);
             }
 
-            // Outer navy casing for crisp separation over any road color
+            // Outer dark navy casing for razor-sharp separation
             Paint casing = new Paint(Paint.ANTI_ALIAS_FLAG);
             casing.setStyle(Paint.Style.STROKE);
             casing.setStrokeCap(Paint.Cap.ROUND);
             casing.setStrokeJoin(Paint.Join.ROUND);
-            casing.setColor(Color.parseColor("#1E3A8A"));
-            casing.setStrokeWidth(13f);
+            casing.setColor(Color.parseColor("#0B2559"));
+            casing.setStrokeWidth(14f);
             canvas.drawPath(path, casing);
 
-            // Vivid Google Maps blue core
+            // Vivid electric Google-Maps Blue core
             Paint blueCore = new Paint(Paint.ANTI_ALIAS_FLAG);
             blueCore.setStyle(Paint.Style.STROKE);
             blueCore.setStrokeCap(Paint.Cap.ROUND);
             blueCore.setStrokeJoin(Paint.Join.ROUND);
-            blueCore.setColor(Color.parseColor("#3B82F6"));
-            blueCore.setStrokeWidth(8.5f);
+            blueCore.setColor(isDayTheme ? Color.parseColor("#2563EB") : Color.parseColor("#00B4FF"));
+            blueCore.setStrokeWidth(9f);
             canvas.drawPath(path, blueCore);
 
-            // Bright sky-blue center highlight (ultra legible on AMOLED!)
+            // Bright sky-white center gleam
             Paint hi = new Paint(Paint.ANTI_ALIAS_FLAG);
             hi.setStyle(Paint.Style.STROKE);
             hi.setStrokeCap(Paint.Cap.ROUND);
             hi.setStrokeJoin(Paint.Join.ROUND);
-            hi.setColor(Color.parseColor("#93C5FD"));
-            hi.setStrokeWidth(3.0f);
+            hi.setColor(Color.parseColor("#E0F2FE"));
+            hi.setStrokeWidth(2.6f);
             canvas.drawPath(path, hi);
         } else if (destPoint != null) {
             // Dashed blue guide line toward destination while OSRM is still calculating/offline
@@ -383,7 +389,7 @@ public final class MapRenderer {
         canvas.restore();
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        bmp.compress(Bitmap.CompressFormat.JPEG, 58, baos);
+        bmp.compress(Bitmap.CompressFormat.JPEG, 52, baos);
         bmp.recycle();
         return baos.toByteArray();
     }
@@ -411,8 +417,8 @@ public final class MapRenderer {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(u).openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
             conn.setRequestProperty("User-Agent", UA);
             if (conn.getResponseCode() == 200) {
                 InputStream is = conn.getInputStream();
